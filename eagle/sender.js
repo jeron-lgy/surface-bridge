@@ -1,0 +1,55 @@
+const EagleOctane = (() => {
+    const fs = require("fs").promises;
+    const path = require("path");
+    const { randomUUID } = require("crypto");
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    async function readJson(file) {
+        return JSON.parse(await fs.readFile(file, "utf8"));
+    }
+
+    async function send(name, maps, options = {}) {
+        const base = path.join(process.env.LOCALAPPDATA, "EagleOctaneBridge");
+        const sessions = [];
+        let entries = [];
+        try { entries = await fs.readdir(base); }
+        catch (e) { if (e.code !== "ENOENT") throw e; }
+        for (const entry of entries.filter(s => /^[0-9a-f]{32}$/.test(s))) {
+            const directory = path.join(base, entry);
+            let session;
+            try { session = await readJson(path.join(directory, "session.json")); }
+            catch (e) { if (e.code === "ENOENT") continue; throw e; }
+            if (session.version === 1 && Date.now() / 1000 - session.updated < 12) {
+                sessions.push({ directory, session });
+            }
+        }
+        if (!sessions.length) throw new Error("请打开已安装接收插件的 C4D 2027，并等待主界面就绪。");
+        if (sessions.length > 1) throw new Error("有多个 C4D 接收端在线，请保留一个后再发送。");
+        const { directory, session } = sessions[0];
+        if (session.mappingVersion !== 2) throw new Error("请在 C4D 重载新版 Eagle 接收插件，或重新启动 C4D。");
+        const prefix = path.join(directory, randomUUID());
+        const payload = { name, maps, options, doc: session.doc, expires: Date.now() / 1000 + 25 };
+        await fs.writeFile(prefix + ".pending", JSON.stringify(payload), { flag: "wx" });
+        await fs.rename(prefix + ".pending", prefix + ".request");
+        const end = Date.now() + 120000;
+        while (Date.now() < end) {
+            let result;
+            try { result = await readJson(prefix + ".result"); }
+            catch (e) {
+                if (e.code !== "ENOENT") throw e;
+                if (Date.now() / 1000 > payload.expires) {
+                    try { await fs.unlink(prefix + ".request"); }
+                    catch (err) { if (err.code !== "ENOENT") throw err; await wait(300); continue; }
+                    throw new Error("C4D 正忙，请关闭模态窗口或等操作结束后重试。");
+                }
+                await wait(250);
+                continue;
+            }
+            await fs.unlink(prefix + ".result");
+            if (!result.ok) throw new Error(result.error);
+            return result;
+        }
+        throw new Error("C4D 尚未回报结果，请先检查材质管理器，再决定是否重试。");
+    }
+    return { send };
+})();
+if (typeof module !== "undefined") module.exports = EagleOctane;

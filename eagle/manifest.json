@@ -1,0 +1,11 @@
+{
+  "id": "e885d998-7a93-46b4-a386-1d4856284b4b",
+  "name": "发送到 C4D · 创建 Octane 材质",
+  "version": "0.2.0",
+  "description": "从当前 Eagle 文件夹创建一个 Octane Universal 材质。",
+  "platform": "win",
+  "arch": "all",
+  "logo": "/logo.png",
+  "keywords": ["C4D", "Octane", "材质", "PBR"],
+  "main": {"url": "index.html", "width": 520, "height": 400, "minWidth": 360, "minHeight": 230, "resizable": true, "multiple": false}
+}
