@@ -1,8 +1,7 @@
 <!doctype html>
 <html lang="zh-CN" data-theme="DARK">
-<head><meta charset="utf-8"><title>发送到 C4D</title><link rel="stylesheet" href="panel.css"></head>
+<head><meta charset="utf-8"><title>发送材质</title><link rel="stylesheet" href="panel.css"></head>
 <body>
-<div class="titlebar"><img src="logo.png" alt="" draggable="false"><span>发送到 C4D</span><button id="close" aria-label="关闭" title="关闭"><span aria-hidden="true">×</span></button></div>
 <main>
   <header><span id="indicator" aria-hidden="true"></span><div><h1 id="status" role="status">正在读取文件夹…</h1><p id="name"></p></div></header>
   <p id="message" role="status"></p>
@@ -10,6 +9,6 @@
   <section id="mapping" hidden><h2>贴图映射</h2><div id="rows"></div></section>
   <details id="omitted" hidden><summary></summary><ul></ul></details>
 </main>
-<footer><button id="back" hidden>返回上级</button><button id="read-again" hidden>读取所选文件夹</button><button id="use-parent" hidden>读取当前目录的贴图</button><button id="submit" class="primary" hidden>创建材质</button></footer>
+<footer><button id="back" hidden>返回上级</button><button id="read-again" hidden>读取所选文件夹</button><button id="use-parent" hidden>读取当前目录的贴图</button><button id="close">关闭</button><button id="submit" class="primary" hidden>创建材质</button></footer>
 <script src="matching.js"></script><script src="sender.js"></script><script src="grid.js"></script><script src="plugin.js"></script>
 </body></html>

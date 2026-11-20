@@ -90,11 +90,11 @@ async function send() {
     const {maps,options,conflicts,unused} = TextureMaps.build(rows);
     if (conflicts.length || !Object.keys(maps).length) {review(); return;}
     busy = true;
-    display("loading", "正在创建 Octane 材质…");
+    display("loading", "正在创建材质…");
     try {
         const result = await EagleOctane.send(current().name, maps, options);
         busy = false;
-        display("success", "已创建 Octane 材质", result.project + " · " + result.channels.length +
+        display("success", "已创建材质", result.project + " · " + result.channels.length +
             " 个通道 · " + (result.copied ? "贴图已归档到工程" : "引用 Eagle 原图"));
         el("mapping").hidden = false;
         el("rows").replaceChildren(...result.channels.map(slot=>{

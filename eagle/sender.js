@@ -22,7 +22,7 @@ const EagleOctane = (() => {
                 sessions.push({ directory, session });
             }
         }
-        if (!sessions.length) throw new Error("请打开已安装接收插件的 C4D 2027，并等待主界面就绪。");
+        if (!sessions.length) throw new Error("请打开已安装材质接收插件的 Cinema 4D，并等待工程就绪。");
         if (sessions.length > 1) throw new Error("有多个 C4D 接收端在线，请保留一个后再发送。");
         const { directory, session } = sessions[0];
         if (session.mappingVersion !== 2) throw new Error("请在 C4D 重载新版 Eagle 接收插件，或重新启动 C4D。");
