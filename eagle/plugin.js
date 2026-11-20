@@ -1,6 +1,7 @@
 const el = id => document.getElementById(id);
 const labels = TextureMaps.definitions;
 let folders = [], rows = [], busy = false;
+let pluginPath, offeredFolders = [];
 const current = () => folders.at(-1);
 
 async function syncTheme(theme) {
@@ -8,21 +9,23 @@ async function syncTheme(theme) {
     document.documentElement.dataset.theme = name === "AUTO"
         ? (await eagle.app.isDarkColors() ? "DARK" : "LIGHT") : name;
 }
-eagle.onPluginCreate(() => syncTheme());
+eagle.onPluginCreate(plugin => { pluginPath = plugin.path; return syncTheme(); });
 eagle.onThemeChanged(syncTheme);
 el("close").onclick = () => window.close();
 
 function display(state, status, message = "") {
     document.body.dataset.state = state;
+    el("read-again").hidden = true;
     el("status").textContent = status;
     el("name").textContent = current()?.name || "";
     el("message").textContent = message;
     el("back").hidden = folders.length < 2 || busy;
+    el("use-parent").hidden = true;
     el("submit").hidden = el("mapping").hidden = el("chooser").hidden = el("omitted").hidden = true;
 }
 function renderFolders() {
     const query = el("filter").value.trim().toLowerCase();
-    const matches = (current().children || []).filter(f => f.name.toLowerCase().includes(query));
+    const matches = offeredFolders.filter(f => f.name.toLowerCase().includes(query));
     const buttons = matches.map(folder => {
         const button = document.createElement("button");
         button.className = "folder";
@@ -34,8 +37,9 @@ function renderFolders() {
     if (!matches.length) el("folders").textContent = "没有匹配的子文件夹";
 }
 el("filter").oninput = renderFolders;
-function offerChildren() {
-    if (!current().children?.length) return;
+function offerChildren(choices = current().children || []) {
+    offeredFolders = choices;
+    if (!choices.length) return;
     el("chooser").hidden = false;
     el("filter").value = "";
     renderFolders();
@@ -138,15 +142,51 @@ async function openFolder(folder, push = true) {
     } catch (e) { busy=false; display("error","读取文件夹失败",e.message); }
 }
 el("back").onclick = () => { if (!busy) {folders.pop(); void openFolder(current(),false);} };
-eagle.onPluginRun(async () => {
+el("use-parent").onclick = () => { if (!busy) void openFolder(current(), false); };
+let receivedRun = false;
+async function runImport() {
+    receivedRun = true;
     if (busy) return;
     busy = true;
     try {
+        display("loading", "正在读取 Eagle 选择…");
         const selected = await eagle.folder.getSelected();
         folders = []; rows = [];
-        if (selected.length !== 1) {display("error","请选择一个材质文件夹","在 Eagle 侧栏选中文件夹，再点击绿色方块。");return;}
+        if (selected.length !== 1) {display("error","请选择一个材质文件夹","打开素材目录，单击网格中的文件夹，再点击绿色方块。");return;}
+        const parent = selected[0];
+        let target = parent;
+        if (parent.children?.length) {
+            display("loading", "正在读取网格选择…");
+            const choice = EagleGrid.resolve(parent, await EagleGrid.read(pluginPath || eagle.plugin?.path));
+            const active = await eagle.folder.getSelected();
+            if (active.length !== 1 || active[0].id !== parent.id) {
+                display("error", "当前目录已切换", "请在目标目录中重新点击绿色方块。");
+                return;
+            }
+            if (choice.error) {
+                display("error", "请确认目标文件夹", choice.error);
+                return;
+            }
+            if (choice.prompt) {
+                folders = [parent];
+                display("choose", "选择要导入的材质", choice.prompt);
+                el("use-parent").hidden = !choice.allowParent;
+                const choices = choice.names ? parent.children.filter(f => choice.names.includes(f.name)) : parent.children;
+                offerChildren(choices);
+                return;
+            }
+            target = choice.folder;
+        }
         busy = false;
-        await openFolder(selected[0]);
+        await openFolder(target);
     } catch (error) {display("error","导入未完成",error.message);}
     finally {busy = false;el("back").hidden=folders.length<2;}
-});
+}
+eagle.onPluginRun(runImport);
+el("read-again").onclick = runImport;
+// Eagle can finish opening a window during a plugin reload without delivering the run event.
+window.addEventListener("load", () => setTimeout(() => {
+    if (receivedRun) return;
+    display("choose", "等待读取 Eagle 选择", "读取当前选中的文件夹即可继续导入。");
+    el("read-again").hidden = false;
+}, 2500));
