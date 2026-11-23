@@ -36,3 +36,10 @@ details {margin-top:12px} summary {cursor:pointer} ul {margin:6px 0;padding-left
 footer {display:flex;gap:8px;align-items:center;flex:none;border-top:1px solid var(--line);padding:9px 16px}
 #close {margin-left:auto}.primary {background:#287ce1;color:#fff;border-color:transparent}.primary:hover {background:#246fc8}
 button:disabled {opacity:.5;cursor:default}
+nav {display:flex;justify-content:flex-end;margin-bottom:8px}
+dialog {width:min(580px,96vw);max-height:90vh;box-sizing:border-box;padding:16px;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px}
+dialog::backdrop {background:#0008}
+dialog header,dialog footer {align-items:center;justify-content:space-between}
+dialog footer {margin-top:14px;padding:10px 0 0}
+dialog article {border-top:1px solid var(--line);padding:7px 0;overflow-wrap:anywhere}
+dialog small {color:var(--muted);display:block;overflow-wrap:anywhere}

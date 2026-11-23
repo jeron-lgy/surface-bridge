@@ -7,7 +7,7 @@ const EagleOctane = (() => {
         return JSON.parse(await fs.readFile(file, "utf8"));
     }
 
-    async function send(name, maps, options = {}, chooseTarget) {
+    async function discover() {
         const base = path.join(process.env.LOCALAPPDATA, "EagleMaterialBridgeV2");
         const sessions = [];
         let entries = [];
@@ -17,17 +17,36 @@ const EagleOctane = (() => {
             const directory = path.join(base, entry);
             let session;
             try { session = await readJson(path.join(directory, "session.json")); }
-            catch (e) { if (e.code === "ENOENT") continue; throw e; }
-            if (session.version === 2 && Date.now() / 1000 - session.updated < 12) {
+            catch (e) { if (e.code === "ENOENT" || e instanceof SyntaxError) continue; throw e; }
+            if (session && Date.now() / 1000 - session.updated < 12) {
                 sessions.push({ directory, session });
             }
         }
+        return sessions;
+    }
+
+    const engines = new Map([[1029525, "Octane"], [1036219, "Redshift"], ["CYCLES", "Cycles"],
+        ["BLENDER_EEVEE", "EEVEE"], ["BLENDER_EEVEE_NEXT", "EEVEE"]]);
+    function label(session) {
+        return [session.host || "Cinema 4D", session.project, engines.get(session.engine) || String(session.engine)].join(" · ");
+    }
+    function issue(session) {
+        if (session.version !== 2 || session.mappingVersion !== 2) return "请更新接收端";
+        if (!engines.has(session.engine)) return "当前渲染器暂不支持";
+        return "";
+    }
+
+    async function send(name, maps, options = {}, chooseTarget) {
+        const online = await discover();
+        const sessions = online.filter(({session}) => !issue(session));
+        if (online.length && !sessions.length)
+            throw new Error(online.map(({session}) => label(session) + " · " + issue(session)).join("；"));
         if (!sessions.length) throw new Error("请打开已安装材质接收插件的 Cinema 4D 或 Blender，并等待工程就绪。");
         let target = sessions[0];
         if (sessions.length > 1) {
             if (!chooseTarget) throw new Error("请选择接收工程");
             target = sessions[await chooseTarget(sessions.map(({session}) =>
-                (session.host || "Cinema 4D") + " · " + session.project + " · " + session.engine))];
+                label(session)))];
             if (!target) throw new Error("目标工程无效");
         }
         const { directory, session } = target;
@@ -45,7 +64,7 @@ const EagleOctane = (() => {
                 if (Date.now() / 1000 > payload.expires) {
                     try { await fs.unlink(prefix + ".request"); }
                     catch (err) { if (err.code !== "ENOENT") throw err; await wait(300); continue; }
-                    throw new Error("C4D 正忙，请关闭模态窗口或等操作结束后重试。");
+                    throw new Error("目标程序正忙，请关闭模态窗口或等操作结束后重试。");
                 }
                 await wait(250);
                 continue;
@@ -54,8 +73,8 @@ const EagleOctane = (() => {
             if (!result.ok) throw new Error(result.error);
             return result;
         }
-        throw new Error("C4D 尚未回报结果，请先检查材质管理器，再决定是否重试。");
+        throw new Error("目标程序尚未回报结果，请先检查材质管理器，再决定是否重试。");
     }
-    return { send };
+    return { send, discover, label, issue };
 })();
 if (typeof module !== "undefined") module.exports = EagleOctane;

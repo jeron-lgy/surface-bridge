@@ -267,3 +267,45 @@ window.addEventListener("load", () => setTimeout(() => {
     display("choose", "等待读取 Eagle 选择", "读取当前选中的文件夹即可继续导入。");
     el("read-again").hidden = false;
 }, 2500));
+
+const receiverDialog = el("receivers");
+let receiverTimer, scanId = 0;
+function receiverRow(title, detail) {
+    const row = document.createElement("article");
+    const heading = document.createElement("strong");
+    const text = document.createElement("small");
+    heading.textContent = title;
+    text.textContent = detail;
+    row.append(heading, text);
+    return row;
+}
+async function refreshReceivers(scanDisk) {
+    const id = ++scanId;
+    const [live, disk] = await Promise.allSettled([
+        EagleOctane.discover(), scanDisk ? SurfaceReceivers.installations() : null
+    ]);
+    if (id !== scanId || !receiverDialog.open) return;
+    if (live.status === "fulfilled") {
+        const rows = live.value.map(({session}) => receiverRow(EagleOctane.label(session),
+            EagleOctane.issue(session) || "在线 · 可发送"));
+        el("live").replaceChildren(...(rows.length ? rows : ["暂无在线接收端"]));
+    } else el("live").textContent = "读取心跳失败：" + live.reason.message;
+    if (scanDisk && disk.status === "fulfilled") {
+        const rows = disk.value.map(app => receiverRow(app.name + (app.locations.length ?
+            " · 已找到接收插件" : " · 常用目录未发现接收插件"), app.locations.join("；") || app.root));
+        el("installed").replaceChildren(...(rows.length ? rows : ["常用目录未发现 Cinema 4D 或 Blender"]));
+    } else if (scanDisk) el("installed").textContent = "检测安装失败：" + disk.reason.message;
+    el("checked").textContent = "在线状态更新于 " + new Date().toLocaleTimeString();
+}
+el("manage").onclick = async () => {
+    receiverDialog.showModal();
+    await refreshReceivers(true);
+    if (receiverDialog.open && !receiverTimer) receiverTimer = setInterval(() => refreshReceivers(false), 3000);
+};
+el("refresh").onclick = () => refreshReceivers(true);
+el("dismiss").onclick = () => receiverDialog.close();
+receiverDialog.addEventListener("close", () => {
+    clearInterval(receiverTimer);
+    receiverTimer = null;
+    ++scanId;
+});

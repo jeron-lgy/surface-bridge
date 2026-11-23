@@ -1,11 +1,11 @@
 {
   "id": "e885d998-7a93-46b4-a386-1d4856284b4b",
-  "name": "发送材质",
-  "version": "0.3.1",
-  "description": "将所选 Eagle 文件夹的贴图发送到本机材质接收端。",
+  "name": "Surface Bridge · 材质桥",
+  "version": "0.4.0",
+  "description": "检测本机接收端，从 Eagle 发送贴图到 Cinema 4D 或 Blender 并创建材质。",
   "platform": "win",
   "arch": "all",
   "logo": "/logo.png",
-  "keywords": ["C4D", "Octane", "材质", "PBR"],
+  "keywords": ["C4D", "Octane", "Redshift", "Blender", "发送材质", "材质", "PBR"],
   "main": {"url": "index.html", "width": 520, "height": 400, "minWidth": 360, "minHeight": 230, "resizable": true, "multiple": false}
 }
