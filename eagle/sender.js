@@ -36,21 +36,39 @@ const EagleOctane = (() => {
         return "";
     }
 
-    async function send(name, maps, options = {}, chooseTarget, confirmTarget = false) {
+    function application(session) {
+        // Blender patch updates share one installation/profile.
+        return (session.host || "").replace(/^(Blender [0-9]+[.][0-9]+)[.][0-9]+$/, "$1");
+    }
+    function route(sessions, preferred) {
+        const matches = preferred ? sessions.filter(t => application(t.session) === preferred) : sessions;
+        return { candidates: matches.length ? matches : sessions, direct: matches.length === 1 };
+    }
+
+    async function send(name, maps, options = {}, chooseTarget, preferred = "", explicitTarget = null) {
         const online = await discover();
         const sessions = online.filter(({session}) => !issue(session));
-        if (online.length && !sessions.length)
-            throw new Error(online.map(({session}) => label(session) + " · " + issue(session)).join("；"));
-        if (!sessions.length) throw new Error("请打开已安装材质接收插件的 Cinema 4D 或 Blender，并等待工程就绪。");
-        let target = sessions[0];
-        if (sessions.length > 1 || confirmTarget) {
-            if (!chooseTarget) throw new Error("请选择接收工程");
-            target = sessions[await chooseTarget(sessions.map(({session}) =>
-                label(session)))];
-            if (!target) throw new Error("目标工程无效");
+        if (!sessions.length) {
+            const error = new Error(online.length ? online.map(t => label(t.session) + " · " + issue(t.session)).join("；") : "暂无在线接收工程");
+            error.code = "NO_TARGET";
+            throw error;
         }
+        const { candidates, direct } = route(sessions, preferred);
+        let target;
+        if (explicitTarget) {
+            target = explicitTarget;
+        } else if (direct) {
+            target = candidates[0];
+        } else {
+            if (!chooseTarget) throw new Error("请选择接收工程");
+            const offline = preferred && !candidates.some(t => application(t.session) === preferred);
+            target = candidates[await chooseTarget(candidates, offline ? preferred + " 未在线或当前引擎不兼容" : "")];
+        }
+        if (!target) throw new Error("目标工程已离线，请重新选择");
         const { directory, session } = target;
-        if (session.mappingVersion !== 2) throw new Error("请在 C4D 重载新版 Eagle 接收插件，或重新启动 C4D。");
+        const latest = (await discover()).find(t => t.directory === directory)?.session;
+        if (!latest || latest.doc !== session.doc || latest.engine !== session.engine || issue(latest))
+            throw new Error("目标工程或渲染器已变化，请重新发送");
         const prefix = path.join(directory, randomUUID());
         const payload = { name, maps, options, doc: session.doc, engine: session.engine, expires: Date.now() / 1000 + 25 };
         await fs.writeFile(prefix + ".pending", JSON.stringify(payload), { flag: "wx" });
@@ -71,10 +89,10 @@ const EagleOctane = (() => {
             }
             await fs.unlink(prefix + ".result");
             if (!result.ok) throw new Error(result.error);
-            return result;
+            return {...result, destination:label(session)};
         }
         throw new Error("目标程序尚未回报结果，请先检查材质管理器，再决定是否重试。");
     }
-    return { send, discover, label, issue };
+    return { send, discover, label, issue, application, route };
 })();
 if (typeof module !== "undefined") module.exports = EagleOctane;

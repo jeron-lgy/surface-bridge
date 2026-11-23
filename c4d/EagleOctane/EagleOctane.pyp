@@ -230,7 +230,8 @@ class EagleReceiver(c4d.plugins.MessageData):
         if time.monotonic() >= self.next_heartbeat:
             write_json(self.directory / "session.json", {
                 "version": 2, "engine": effective_engine(doc) if doc else None, "mappingVersion": 2, "doc": self.doc_key, "project": doc.GetDocumentName() if doc else "",
-                "pid": os.getpid(), "updated": time.time(),
+                "host": "Cinema 4D " + str(c4d.GetC4DVersion() // 1000),
+                "receiverPath": __file__, "pid": os.getpid(), "updated": time.time(),
             })
             self.next_heartbeat = time.monotonic() + 3
         for job in self.directory.glob("*.request"):

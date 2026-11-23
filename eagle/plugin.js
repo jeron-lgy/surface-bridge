@@ -88,35 +88,50 @@ function review() {
     showSkipped(rows.filter(r=>!r.editable).map(r=>r.item.name+" · "+(r.preview?"预览图":r.reason)));
     offerChildren();
 }
-function chooseTarget(labels) {
-    display("choose", "选择接收工程");
-    el("chooser").hidden = false;
-    el("filter").parentElement.querySelector("label").hidden = true;
-    el("filter").hidden = true;
+const preferenceKey = "surfaceBridge.defaultApplication";
+function chooseTarget(targets, message) {
+    display("choose", "选择接收工程", message);
+    const box = el("targets");
+    box.hidden = false;
+    const select = el("target-project");
+    select.replaceChildren(...targets.map(({session}, i) => new Option(EagleOctane.label(session), String(i))));
+    const update = () => {
+        el("always").disabled = !EagleOctane.application(targets[select.selectedIndex].session);
+        el("always").title = el("always").disabled ? "更新接收端后可记住应用版本" : "";
+    };
+    select.onchange = update;
+    update();
     return new Promise(resolve => {
-        el("folders").replaceChildren(...labels.map((label, index) => {
-            const button = document.createElement("button");
-            button.textContent = label;
-            button.onclick = () => {
-                el("filter").hidden = false;
-                el("filter").parentElement.querySelector("label").hidden = false;
-                display("loading", "正在创建材质…");
-                resolve(index);
-            };
-            return button;
-        }));
+        function finish(remember) {
+            const index = select.selectedIndex;
+            if (remember) localStorage.setItem(preferenceKey, EagleOctane.application(targets[index].session));
+            box.hidden = true;
+            display("loading", "正在创建材质…");
+            resolve(index);
+        }
+        el("once").onclick = () => finish(false);
+        el("always").onclick = () => finish(true);
     });
 }
 
-async function send() {
+let pendingMaterial = false;
+async function send(explicitTarget = null) {
+    if (receiverDialog.open) {
+        pendingMaterial = true;
+        display("ready", "材质已就绪");
+        el("submit").hidden = false;
+        el("submit").disabled = false;
+        return;
+    }
+    pendingMaterial = false;
     const {maps,options,conflicts,unused} = TextureMaps.build(rows);
     if (conflicts.length || !Object.keys(maps).length) {review(); return;}
     busy = true;
     display("loading", "正在创建材质…");
     try {
-        const result = await EagleOctane.send(current().name, maps, options, chooseTarget, el("confirm-target").checked);
+        const result = await EagleOctane.send(current().name, maps, options, chooseTarget, localStorage.getItem(preferenceKey) || "", explicitTarget);
         busy = false;
-        display("success", "已创建材质", result.project + " · " + result.channels.length +
+        display("success", "已创建材质", result.destination + " · " + result.channels.length +
             " 个通道 · " + (result.copied ? "贴图已归档到工程" : "引用 Eagle 原图"));
         el("mapping").hidden = false;
         el("rows").replaceChildren(...result.channels.map(slot=>{
@@ -134,11 +149,15 @@ async function send() {
         display("error", "导入未完成", error.message || String(error));
         el("submit").hidden = false;
         el("submit").disabled = false;
+        if (error.code === "NO_TARGET") {
+            pendingMaterial = true;
+            await openSettings();
+        }
     }
 }
 el("submit").onclick = () => { if (!busy) void send(); };
 
-async function openFolder(folder, push = true) {
+async function openFolder(folder, push = true, implicit = false) {
     if (busy) return;
     if (push) folders.push(folder);
     busy = true;
@@ -149,15 +168,17 @@ async function openFolder(folder, push = true) {
         rows = TextureMaps.analyse(folder, items.filter(i=>!Array.isArray(i.folders) || i.folders.includes(folder.id)));
         const plan = TextureMaps.build(rows);
         busy = false;
-        if (folder.children?.length && !Object.keys(plan.maps).length && !rows.some(r=>r.reason==="命名未识别")) {
+        const hasResolutions = folder.children?.some(child => /^(?:[124816]+k|1024|2048|4096|8192)$/i.test(child.name.trim()));
+        if (implicit && !hasResolutions && !Object.keys(plan.maps).length && !rows.some(r=>r.reason==="命名未识别")) {
+            display("home", "当前未选择材质");
+            await openSettings();
+        } else if (folder.children?.length && !Object.keys(plan.maps).length && !rows.some(r=>r.reason==="命名未识别")) {
             display("choose", "选择要导入的材质", "当前文件夹包含 " + folder.children.length + " 个子文件夹。");
             offerChildren();
         } else if (plan.conflicts.length || rows.some(r=>r.reason==="命名未识别")) {
             review();
         } else if (Object.keys(plan.maps).length) {
-            display("ready", "材质已就绪", Object.keys(plan.maps).length + " 个贴图通道");
-            el("submit").hidden = false;
-            el("submit").disabled = false;
+            await send();
         } else {
             display("review", items.length ? "没有可直接连接的贴图" : "文件夹为空");
             showSkipped(rows.map(r=>r.item.name + " · " + (r.preview?"预览图":plan.unused.get(r) || r.reason || "缺少配套贴图")));
@@ -223,32 +244,49 @@ async function chooseFolderManually() {
         const choices = await folderChoices();
         folders = []; rows = [];
         display("choose", "浏览素材目录");
-    if (choices.length) offerChildren(choices);
-    else display("error", "素材库中没有可选文件夹");
+        if (choices.length) offerChildren(choices);
+        else display("error", "素材库中没有可选文件夹");
     } catch (error) { display("error", "读取目录失败", error.message); }
     finally { busy = false; }
 }
 
 async function runImport() {
-
+    if (receiverDialog.open && !busy) receiverDialog.close();
     if (busy) return;
     busy = true;
     try {
         display("loading", "正在读取 Eagle 选择…");
+        pendingMaterial = false;
+        let failed = false;
         let selected;
         try { selected = await readSelection(); }
-        catch { selected = []; }
+        catch { selected = []; failed = true; }
         folders = []; rows = [];
         if (!selected.length) {
             const names = await EagleGrid.read(pluginPath || eagle.plugin?.path);
-            if (names?.length === 1) {
-                const matches = (await folderChoices()).filter(f => f.name === names[0]);
-                if (matches.length === 1) {
+            if (!failed && (!names || names.length === 0)) {
+                display("home", "当前未选择材质");
+                await openSettings();
+                return;
+            }
+            if (names?.length) {
+                const matches = (await folderChoices()).filter(f => names.includes(f.name));
+                if (matches.length > 1) {
+                    display("choose", "确认所选材质");
+                    offerChildren(matches);
+                    return;
+                }
+                if (names.length === 1 && matches.length === 1) {
                     busy = false;
                     await openFolder(matches[0]);
                     return;
                 }
             }
+        }
+        if (selected.length > 1) {
+            display("choose", "选择其中一套材质");
+            offerChildren(selected);
+            return;
         }
         if (selected.length !== 1) {
             display("error", "未能确定当前材质", "可双击 Eagle 中的材质文件夹后重新读取，或手动浏览目录。");
@@ -270,6 +308,10 @@ async function runImport() {
                 display("error", "请确认目标文件夹", choice.error);
                 return;
             }
+            if (choice.prompt && !choice.names) {
+                display("error", "未能读取网格选择", "可重试，或双击进入材质文件夹后再次运行。");
+                return;
+            }
             if (choice.prompt) {
                 folders = [parent];
                 display("choose", "选择要导入的材质", choice.prompt);
@@ -281,22 +323,14 @@ async function runImport() {
             target = choice.folder;
         }
         busy = false;
-        await openFolder(target);
+        await openFolder(target, true, target === parent);
     } catch (error) {display("error","导入未完成",error.message);}
     finally {busy = false;el("back").hidden=folders.length<2;}
 }
-function home() {
-    if (busy) return;
-    folders = []; rows = [];
-    display("home", "发送材质", "读取 Eagle 中已选的材质，确认后发送。");
-}
-home();
-eagle.onPluginRun(home);
 el("manual").onclick = chooseFolderManually;
 el("read-again").onclick = runImport;
-const confirmTarget = el("confirm-target");
-confirmTarget.checked = localStorage.getItem("surfaceBridge.confirmTarget") === "true";
-confirmTarget.onchange = () => localStorage.setItem("surfaceBridge.confirmTarget", String(confirmTarget.checked));
+el("default-app").onchange = () => localStorage.setItem(preferenceKey, el("default-app").value);
+eagle.onPluginRun(runImport);
 
 const receiverDialog = el("receivers");
 let receiverTimer, scanId = 0;
@@ -309,6 +343,49 @@ function receiverRow(title, detail) {
     row.append(heading, text);
     return row;
 }
+let installing = false;
+function installRow(app) {
+    const path = require("path");
+    const row = receiverRow(app.name + (app.locations.length ? " · 已找到接收插件" : " · 常用目录未发现接收插件"),
+        [app.root, ...app.locations].join("；"));
+    const target = document.createElement("select");
+    const custom = document.createElement("input");
+    if (app.profiles) {
+        const locations = new Set([...app.locations, ...app.profiles.map(p => path.join(p, "plugins", "EagleOctane", "EagleOctane.pyp"))]);
+        for (const location of locations) target.add(new Option(location, location));
+        target.add(new Option("指定 C4D 偏好目录…", ""));
+        const sync = () => { custom.hidden = Boolean(target.value); };
+        target.onchange = sync;
+        custom.placeholder = "C4D 偏好目录的完整路径";
+        custom.setAttribute("aria-label", custom.placeholder);
+        target.setAttribute("aria-label", app.name + " 安装位置");
+        sync();
+        row.append(target, custom);
+    }
+    const button = document.createElement("button");
+    button.textContent = app.locations.length ? "更新接收插件" : "安装接收插件";
+    button.onclick = async () => {
+        if (installing) return;
+        installing = true;
+        button.disabled = true;
+        try {
+            let destination = target.value;
+            if (app.profiles && !destination) {
+                const base = custom.value.trim();
+                if (!path.isAbsolute(base) || !(await require("fs").promises.stat(base)).isDirectory())
+                    throw new Error("请填写已存在的 C4D 偏好目录");
+                destination = path.join(base, "plugins", "EagleOctane", "EagleOctane.pyp");
+            }
+            el("install-result").textContent = "正在安装到 " + app.name;
+            await SurfaceReceivers.install(app, pluginPath || eagle.plugin.path, destination);
+            el("install-result").textContent = app.name + " 安装完成。已打开的工程请保存后重启宿主。";
+            await refreshReceivers(true);
+        } catch (error) { el("install-result").textContent = "安装失败：" + error.message; }
+        finally { installing = false; button.disabled = false; }
+    };
+    row.append(button);
+    return row;
+}
 async function refreshReceivers(scanDisk) {
     const id = ++scanId;
     const [live, disk] = await Promise.allSettled([
@@ -316,22 +393,38 @@ async function refreshReceivers(scanDisk) {
     ]);
     if (id !== scanId || !receiverDialog.open) return;
     if (live.status === "fulfilled") {
-        const rows = live.value.map(({session}) => receiverRow(EagleOctane.label(session),
-            EagleOctane.issue(session) || "在线 · 可发送"));
+        const rows = live.value.map(({session, directory}) => {
+            const row = receiverRow(EagleOctane.label(session), EagleOctane.issue(session) || "在线 · 可发送");
+            if (pendingMaterial && !EagleOctane.issue(session)) {
+                const button = document.createElement("button");
+                button.textContent = "发送到此工程";
+                button.onclick = () => { receiverDialog.close(); void send({directory, session}); };
+                row.append(button);
+            }
+            return row;
+        });
         el("live").replaceChildren(...(rows.length ? rows : ["暂无在线接收端"]));
     } else el("live").textContent = "读取心跳失败：" + live.reason.message;
     if (scanDisk && disk.status === "fulfilled") {
-        const rows = disk.value.map(app => receiverRow(app.name + (app.locations.length ?
-            " · 已找到接收插件" : " · 常用目录未发现接收插件"), app.locations.join("；") || app.root));
+        const rows = disk.value.map(app => installRow(app));
         el("installed").replaceChildren(...(rows.length ? rows : ["常用目录未发现 Cinema 4D 或 Blender"]));
     } else if (scanDisk) el("installed").textContent = "检测安装失败：" + disk.reason.message;
+    if (scanDisk) {
+        const preferred = localStorage.getItem(preferenceKey) || "";
+        const apps = new Set([preferred, ...(disk.value || []).map(a=>a.name),
+            ...(live.value || []).map(t=>EagleOctane.application(t.session))]);
+        apps.delete("");
+        el("default-app").replaceChildren(new Option("自动选择", ""), ...[...apps].map(a=>new Option(a,a)));
+        el("default-app").value = preferred;
+    }
     el("checked").textContent = "在线状态更新于 " + new Date().toLocaleTimeString();
 }
-el("manage").onclick = async () => {
-    receiverDialog.showModal();
+async function openSettings() {
+    if (!receiverDialog.open) receiverDialog.showModal();
     await refreshReceivers(true);
     if (receiverDialog.open && !receiverTimer) receiverTimer = setInterval(() => refreshReceivers(false), 3000);
-};
+}
+el("manage").onclick = openSettings;
 el("refresh").onclick = () => refreshReceivers(true);
 el("dismiss").onclick = () => receiverDialog.close();
 receiverDialog.addEventListener("close", () => {

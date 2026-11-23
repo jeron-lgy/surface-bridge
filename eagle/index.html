@@ -6,6 +6,8 @@
 <main>
   <header><span id="indicator" aria-hidden="true"></span><div><h1 id="status" role="status">发送材质</h1><p id="name"></p></div></header>
   <p id="message" role="status"></p>
+  <section id="targets" hidden><label for="target-project">目标工程</label><select id="target-project"></select>
+  <button id="once">仅此一次</button><button id="always">总是使用此应用</button></section>
   <section id="chooser" hidden><label for="filter">子文件夹</label><input id="filter" type="search" placeholder="搜索文件夹名称或编号"><div id="folders"></div></section>
   <section id="mapping" hidden><h2>贴图映射</h2><div id="rows"></div></section>
   <details id="omitted" hidden><summary></summary><ul></ul></details>
@@ -13,7 +15,7 @@
 <footer><button id="back" hidden>返回上级</button><button id="read-again">读取当前选择</button><button id="manual" hidden>浏览目录</button><button id="use-parent" hidden>读取当前目录的贴图</button><button id="close">关闭</button><button id="submit" class="primary" hidden>发送材质</button></footer>
 <dialog id="receivers" aria-labelledby="receiver-title">
   <header><h1 id="receiver-title">设置与接收端</h1><button id="dismiss">返回</button></header>
-  <label><input type="checkbox" id="confirm-target"> 即使只有一个在线工程，也让我选择目标</label>
+  <label for="default-app">默认发送目标</label><select id="default-app"></select><p id="install-result" role="status"></p>
   <section><h2>在线工程</h2><div id="live" aria-live="polite"></div></section>
   <section><h2>本机安装</h2><div id="installed"></div></section>
   <footer><small id="checked" role="status"></small><button id="refresh">重新检测</button></footer>

@@ -33,7 +33,7 @@ const SurfaceReceivers = (() => {
                 const file = path.join(base, "plugins", "EagleOctane", "EagleOctane.pyp");
                 if (/^PLUGIN_ID\s*=\s*105987631\b/m.test(await read(file))) locations.push(file);
             }
-            rows.push({name:app.replace(/^Maxon /, ""), root, locations});
+            rows.push({name:app.replace(/^Maxon /, ""), root, locations, profiles:roots.slice(1)});
         }
         const foundation = path.join(programs, "Blender Foundation");
         for (const app of await directories(foundation)) {
@@ -54,6 +54,28 @@ const SurfaceReceivers = (() => {
         }
         return rows;
     }
-    return {installations};
+    async function install(app, pluginRoot, destination) {
+        const bundle = path.join(pluginRoot, "packages");
+        if (!app.profiles) {
+            const exec = require("util").promisify(require("child_process").execFile);
+            await exec(path.join(app.root, "blender.exe"), ["--command", "extension", "install-file",
+                "--repo", "user_default", "--enable", path.join(bundle, "eagle_material_bridge-0.1.0.zip")],
+                {windowsHide:true, timeout:120000});
+            return;
+        }
+        if (!path.isAbsolute(destination) || !/^[^/\\]+[.]pyp$/i.test(path.basename(destination)) ||
+            path.basename(destination).toLowerCase() !== "eagleoctane.pyp") throw new Error("请选择接收插件位置");
+        const dir = path.dirname(destination);
+        await fs.mkdir(dir, {recursive:true});
+        const previous = await read(destination);
+        if (previous && !/^PLUGIN_ID\s*=\s*105987631\b/m.test(previous))
+            throw new Error("此位置已存在不同的插件");
+        const temp = destination + "." + require("crypto").randomUUID() + ".tmp";
+        try {
+            await fs.copyFile(path.join(bundle, "EagleOctane.pyp"), temp);
+            await fs.rename(temp, destination);
+        } finally { await fs.rm(temp, {force:true}); }
+    }
+    return {installations, install};
 })();
 if (typeof module !== "undefined") module.exports = SurfaceReceivers;
