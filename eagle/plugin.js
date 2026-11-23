@@ -131,7 +131,7 @@ async function send(explicitTarget = null) {
     try {
         const result = await EagleOctane.send(current().name, maps, options, chooseTarget, localStorage.getItem(preferenceKey) || "", explicitTarget);
         busy = false;
-        display("success", "已创建材质", result.destination + " · " + result.channels.length +
+        display("success", "已创建 " + result.name, (result.visibility ? result.visibility + " · " : "") + result.destination + " · " + result.channels.length +
             " 个通道 · " + (result.copied ? "贴图已归档到工程" : "引用 Eagle 原图"));
         el("mapping").hidden = false;
         el("rows").replaceChildren(...result.channels.map(slot=>{

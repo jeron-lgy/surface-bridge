@@ -84,7 +84,7 @@ const SurfaceReceivers = (() => {
                 repo = "surface_" + require("crypto").createHash("sha256").update(normalize(dir)).digest("hex").slice(0,12);
                 await command(["repo-add",repo,"--name","Surface Bridge","--directory",dir]);
             }
-            await command(["install-file","--repo",repo,"--enable",path.join(bundle,"eagle_material_bridge-0.1.0.zip")]);
+            await command(["install-file","--repo",repo,"--enable",path.join(bundle,"eagle_material_bridge-0.1.1.zip")]);
             return;
         }
         if (!path.isAbsolute(destination) || !/^[^/\\]+[.]pyp$/i.test(path.basename(destination)) ||

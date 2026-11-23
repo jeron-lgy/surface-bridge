@@ -63,13 +63,24 @@ def create_material(request):
             if role == "anisotropy" and socket not in shader.inputs:
                 socket = "Anisotropic"
             tree.links.new(signal, shader.inputs[socket])
-        return mat.name
+        return mat
     except Exception:
         bpy.data.materials.remove(mat)
         for image in images:
             if not image.users:
                 bpy.data.images.remove(image)
         raise
+
+
+def show_material(mat):
+    obj = bpy.context.view_layer.objects.active
+    if (obj is None or not obj.select_get() or obj.type != "MESH" or obj.mode != "OBJECT"
+            or obj.data.users != 1 or not obj.is_editable or not obj.data.is_editable):
+        return "已保存在材质列表，可在材质下拉框选择"
+    # Preserve existing slots and polygon assignments when exposing the graph.
+    obj.data.materials.append(mat)
+    obj.active_material_index = len(obj.material_slots) - 1
+    return f"已切到 {obj.name} 的新材质槽"
 
 
 def tick():
@@ -91,12 +102,18 @@ def tick():
                 raise ValueError("目标场景或渲染器已切换，或请求已过期")
             if current["engine"] not in ("CYCLES", "BLENDER_EEVEE_NEXT", "BLENDER_EEVEE"):
                 raise ValueError("不支持的渲染器：" + current["engine"])
-            result = dict(ok=True, name=create_material(request), channels=list(request["maps"]),
+            mat = create_material(request)
+            try:
+                visibility = show_material(mat)
+            except RuntimeError:
+                visibility = "已保存在材质列表，可在材质下拉框选择"
+            result = dict(ok=True, name=mat.name, visibility=visibility, channels=list(request["maps"]),
                           project=current["project"], copied=False)
         except Exception as error:
             result = dict(ok=False, error=str(error))
         write(job.with_suffix(".result"), result)
         working.unlink()
+        write(directory / "last-result.json", dict(result, updated=time.time(), requestId=job.stem))
         break
     return 0.45
 
