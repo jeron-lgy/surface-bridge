@@ -6,19 +6,16 @@ const card = { id: "27", name: "GSG_MC044_A027_EmbossedMetals" };
 const sibling = { id: "28", name: "GSG_MC044_A028_EmbossedMetals" };
 const parent = { id: "root", children: [card, sibling] };
 
-test("a selected card takes priority over the sidebar parent", () => {
-    assert.equal(resolve(parent, [card.name]).folder, card);
-    assert.equal(resolve(parent, []).folder, parent);
+test("only a highlighted right-pane card can resolve a folder", () => {
+    assert.equal(resolve(parent.children, [card.name]).folder, card);
+    for (const names of [[], null]) assert.deepEqual(resolve(parent.children, names), {settings:true});
 });
 
-test("unavailable and multiple selections require a choice", () => {
-    assert.equal(resolve(parent, null).allowParent, true);
-    const multiple = resolve(parent, [card.name, sibling.name]);
-    assert.equal(multiple.folder, undefined);
-    assert.deepEqual(multiple.names, [card.name, sibling.name]);
+test("multiple selected cards only offer the matching folders", () => {
+    assert.deepEqual(resolve(parent.children, [card.name, sibling.name]).choices, [card,sibling]);
 });
 
-test("a stale or non-unique card name cannot create a material", () => {
-    assert.ok(resolve(parent, ["Other"]).error);
-    assert.ok(resolve({ children: [card, { ...card, id: "duplicate" }] }, [card.name]).error);
+test("stale or duplicate card names never send automatically", () => {
+    assert.ok(resolve(parent.children, ["Other"]).stale);
+    assert.equal(resolve([card,{...card,id:"duplicate"}],[card.name]).choices.length,2);
 });

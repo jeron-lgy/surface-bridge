@@ -44,3 +44,12 @@ dialog footer {margin-top:14px;padding:10px 0 0}
 dialog article {border-top:1px solid var(--line);padding:7px 0;overflow-wrap:anywhere}
 dialog small {color:var(--muted);display:block;overflow-wrap:anywhere}
 nav {align-items:center;justify-content:space-between;padding:8px 16px;border-bottom:1px solid var(--line);margin:0} dialog input[type=checkbox] {width:auto;margin:0 5px 0 0} footer {flex-wrap:wrap}
+#receivers {width:min(740px,96vw);padding:16px 20px}
+#installed {display:grid;gap:10px}
+#installed .install-card {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:7px 14px;border:1px solid var(--line);border-radius:7px;background:var(--panel);padding:12px}
+.install-card label {margin:0}
+.install-card label:first-child {display:flex;align-items:center;gap:6px;font-size:14px}
+.install-card label:last-of-type {grid-column:1/-1;font-weight:400;color:var(--muted)}
+.install-card input[list] {display:block;width:100%;margin:4px 0 0;padding:7px;color:var(--text)}
+#receivers footer {position:sticky;bottom:-16px;background:var(--bg);padding:10px 0;flex-wrap:wrap}
+#install-result:empty {display:none}

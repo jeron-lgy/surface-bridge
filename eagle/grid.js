@@ -37,14 +37,12 @@ const EagleGrid = (() => {
         }
     }
 
-    function resolve(parent, names) {
-        if (names === null) return { prompt: "未能读取网格选择，请指定要导入的文件夹。", allowParent: true };
-        if (!names.length) return { folder: parent };
-        if (names.length > 1) return { prompt: "选中了多个文件夹，请指定其中一套材质。", names };
-        const matches = parent.children.filter(folder => folder.name === names[0]);
-        if (matches.length === 1) return { folder: matches[0] };
-        if (matches.length) return { error: "当前目录中有同名文件夹，请在 Eagle 中打开目标文件夹再导出。" };
-        return { error: "网格选择已变化，请重新选择材质文件夹。" };
+    function resolve(candidates, names) {
+        if (!names?.length) return { settings:true };
+        const matches = candidates.filter(folder => names.includes(folder.name));
+        if (names.some(name => !matches.some(folder => folder.name === name))) return {stale:true};
+        if (names.length === 1 && matches.length === 1) return {folder:matches[0]};
+        return {choices:matches};
     }
     return { read, resolve };
 })();

@@ -257,73 +257,28 @@ async function runImport() {
     try {
         display("loading", "正在读取 Eagle 选择…");
         pendingMaterial = false;
-        let failed = false;
-        let selected;
-        try { selected = await readSelection(); }
-        catch { selected = []; failed = true; }
         folders = []; rows = [];
-        if (!selected.length) {
-            const names = await EagleGrid.read(pluginPath || eagle.plugin?.path);
-            if (!failed && (!names || names.length === 0)) {
-                display("home", "当前未选择材质");
-                await openSettings();
-                return;
-            }
-            if (names?.length) {
-                const matches = (await folderChoices()).filter(f => names.includes(f.name));
-                if (matches.length > 1) {
-                    display("choose", "确认所选材质");
-                    offerChildren(matches);
-                    return;
-                }
-                if (names.length === 1 && matches.length === 1) {
-                    busy = false;
-                    await openFolder(matches[0]);
-                    return;
-                }
-            }
-        }
-        if (selected.length > 1) {
-            display("choose", "选择其中一套材质");
-            offerChildren(selected);
+        const names = await EagleGrid.read(pluginPath || eagle.plugin?.path);
+        if (!names?.length) {
+            display("home", names === null ? "未能读取右侧网格，可重新读取" : "右侧未选中材质");
+            await openSettings();
             return;
         }
-        if (selected.length !== 1) {
-            display("error", "未能确定当前材质", "可双击 Eagle 中的材质文件夹后重新读取，或手动浏览目录。");
-            return;
+        // The sidebar only scopes the lookup of an explicitly selected card.
+        let parents = [];
+        try { parents = await readSelection(); } catch { /* use unique library paths */ }
+        const scope = parents.length === 1 ? parents[0].children : null;
+        const candidates = scope?.length ? scope : await folderChoices();
+        const selection = EagleGrid.resolve(candidates, names);
+        if (selection.stale) {
+            display("error", "网格选择已变化", "请重新读取右侧选中的卡片。");
+        } else if (selection.folder) {
+            busy = false;
+            await openFolder(selection.folder);
+        } else {
+            display("choose", "确认所选材质");
+            offerChildren(selection.choices);
         }
-        const parent = selected[0];
-        let target = parent;
-        if (parent.children?.length) {
-            display("loading", "正在读取网格选择…");
-            const choice = EagleGrid.resolve(parent, await EagleGrid.read(pluginPath || eagle.plugin?.path));
-            let active;
-            try { active = await readSelection(); }
-            catch { display("error", "无法确认当前目录", "请重新读取当前选择。"); return; }
-            if (active.length !== 1 || active[0].id !== parent.id) {
-                display("error", "当前目录已切换", "请在目标目录中重新点击绿色方块。");
-                return;
-            }
-            if (choice.error) {
-                display("error", "请确认目标文件夹", choice.error);
-                return;
-            }
-            if (choice.prompt && !choice.names) {
-                display("error", "未能读取网格选择", "可重试，或双击进入材质文件夹后再次运行。");
-                return;
-            }
-            if (choice.prompt) {
-                folders = [parent];
-                display("choose", "选择要导入的材质", choice.prompt);
-                el("use-parent").hidden = !choice.allowParent;
-                const choices = choice.names ? parent.children.filter(f => choice.names.includes(f.name)) : parent.children;
-                offerChildren(choices);
-                return;
-            }
-            target = choice.folder;
-        }
-        busy = false;
-        await openFolder(target, true, target === parent);
     } catch (error) {display("error","导入未完成",error.message);}
     finally {busy = false;el("back").hidden=folders.length<2;}
 }
@@ -344,48 +299,81 @@ function receiverRow(title, detail) {
     return row;
 }
 let installing = false;
+const installEntries = new Map();
+function updateInstallButton() {
+    const count = [...installEntries.values()].filter(e => e.check.checked).length;
+    el("batch").disabled = installing || !count;
+    el("batch").textContent = count ? "安装所选版本（" + count + "）" : "安装所选版本";
+}
 function installRow(app) {
     const path = require("path");
-    const row = receiverRow(app.name + (app.locations.length ? " · 已找到接收插件" : " · 常用目录未发现接收插件"),
-        [app.root, ...app.locations].join("；"));
-    const target = document.createElement("select");
-    const custom = document.createElement("input");
-    if (app.profiles) {
-        const locations = new Set([...app.locations, ...app.profiles.map(p => path.join(p, "plugins", "EagleOctane", "EagleOctane.pyp"))]);
-        for (const location of locations) target.add(new Option(location, location));
-        target.add(new Option("指定 C4D 偏好目录…", ""));
-        const sync = () => { custom.hidden = Boolean(target.value); };
-        target.onchange = sync;
-        custom.placeholder = "C4D 偏好目录的完整路径";
-        custom.setAttribute("aria-label", custom.placeholder);
-        target.setAttribute("aria-label", app.name + " 安装位置");
-        sync();
-        row.append(target, custom);
-    }
-    const button = document.createElement("button");
-    button.textContent = app.locations.length ? "更新接收插件" : "安装接收插件";
-    button.onclick = async () => {
-        if (installing) return;
-        installing = true;
-        button.disabled = true;
-        try {
-            let destination = target.value;
-            if (app.profiles && !destination) {
-                const base = custom.value.trim();
-                if (!path.isAbsolute(base) || !(await require("fs").promises.stat(base)).isDirectory())
-                    throw new Error("请填写已存在的 C4D 偏好目录");
-                destination = path.join(base, "plugins", "EagleOctane", "EagleOctane.pyp");
-            }
-            el("install-result").textContent = "正在安装到 " + app.name;
-            await SurfaceReceivers.install(app, pluginPath || eagle.plugin.path, destination);
-            el("install-result").textContent = app.name + " 安装完成。已打开的工程请保存后重启宿主。";
-            await refreshReceivers(true);
-        } catch (error) { el("install-result").textContent = "安装失败：" + error.message; }
-        finally { installing = false; button.disabled = false; }
+    const key = "surfaceBridge.pluginDir." + app.root;
+    const previous = installEntries.get(app.root);
+    const row = document.createElement("article");
+    row.className = "install-card";
+    const label = document.createElement("label");
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.checked = previous?.check.checked || false;
+    check.onchange = updateInstallButton;
+    label.append(check, app.name);
+    const state = document.createElement("small");
+    const field = document.createElement("input");
+    const caption = document.createElement("label");
+    caption.textContent = app.profiles ? "插件目录" : "扩展仓库目录";
+    const detected = app.profiles ? app.locations.map(f=>path.dirname(path.dirname(f)))
+        .concat(app.profiles.map(p=>path.join(p,"plugins"))) : [app.repository];
+    const choices = [...new Set(detected)];
+    field.value = previous?.field.value ?? localStorage.getItem(key) ?? choices[0] ?? "";
+    field.placeholder = "输入完整目录路径";
+    const list = document.createElement("datalist");
+    list.id = "locations-" + app.name.replace(/[^a-z0-9]/gi,"");
+    choices.forEach(dir => list.append(new Option(dir,dir)));
+    field.setAttribute("list",list.id);
+    const status = async () => {
+        const dir = field.value.trim();
+        const present = await SurfaceReceivers.installedAt(app, dir);
+        if (dir === field.value.trim()) state.textContent = present ? "此目录已安装" : "此目录未检测到插件";
     };
-    row.append(button);
+    field.oninput = () => { localStorage.setItem(key,field.value); void status(); };
+    caption.append(field);
+    row.append(label,state,caption,list);
+    installEntries.set(app.root,{app,check,field});
+    void status();
     return row;
 }
+el("batch").onclick = async () => {
+    if (installing) return;
+    const selected = [...installEntries.values()].filter(e=>e.check.checked)
+        .map(e=>({...e, dir:e.field.value.trim()}));
+    if (!selected.length) return;
+    installing = true;
+    el("installed").inert = true;
+    el("refresh").disabled = true;
+    updateInstallButton();
+    const report = [];
+    try {
+        for (const {app,check,dir} of selected) {
+            el("install-result").textContent = "正在安装 " + app.name;
+            try {
+                const path = require("path");
+                if (!path.isAbsolute(dir)) throw new Error("请填写完整插件目录");
+                const dest = app.profiles ? path.join(dir,"EagleOctane","EagleOctane.pyp") : dir;
+                await SurfaceReceivers.install(app,pluginPath || eagle.plugin.path,dest);
+                if (!await SurfaceReceivers.installedAt(app,dir)) throw new Error("未在目标目录找到接收插件");
+                check.checked = false;
+                report.push(app.name + "：已安装");
+            } catch (error) { report.push(app.name + "：" + error.message); }
+        }
+        el("install-result").textContent = report.join("；");
+        await refreshReceivers(true);
+    } finally {
+        installing = false;
+        el("installed").inert = false;
+        el("refresh").disabled = false;
+        updateInstallButton();
+    }
+};
 async function refreshReceivers(scanDisk) {
     const id = ++scanId;
     const [live, disk] = await Promise.allSettled([
@@ -406,7 +394,9 @@ async function refreshReceivers(scanDisk) {
         el("live").replaceChildren(...(rows.length ? rows : ["暂无在线接收端"]));
     } else el("live").textContent = "读取心跳失败：" + live.reason.message;
     if (scanDisk && disk.status === "fulfilled") {
+        for (const root of installEntries.keys()) if (!disk.value.some(a=>a.root === root)) installEntries.delete(root);
         const rows = disk.value.map(app => installRow(app));
+        updateInstallButton();
         el("installed").replaceChildren(...(rows.length ? rows : ["常用目录未发现 Cinema 4D 或 Blender"]));
     } else if (scanDisk) el("installed").textContent = "检测安装失败：" + disk.reason.message;
     if (scanDisk) {
