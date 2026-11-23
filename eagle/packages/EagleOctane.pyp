@@ -145,7 +145,7 @@ def import_material(doc, request):
         sources[role] = path
 
     engine = effective_engine(doc)
-    if engine not in (c4d.VPrsrenderer, 1029525):
+    if engine not in (1036219, 1029525):
         raise ValueError(f"暂不支持当前渲染器 {engine}")
     mat = None
     project = doc.GetDocumentPath()
@@ -167,7 +167,7 @@ def import_material(doc, request):
                 shutil.copy2(path, dest)
                 reference = dest.relative_to(project)
             references[path] = reference
-        if engine == c4d.VPrsrenderer:
+        if engine == 1036219:
             mat = redshift_material({role: references[path] for role, path in sources.items()}, request.get("options", {}))
         else:
             mat = c4d.BaseMaterial(OCTANE_MATERIAL)
@@ -256,5 +256,6 @@ class EagleReceiver(c4d.plugins.MessageData):
 
 
 if __name__ == "__main__":
-    c4d.plugins.RegisterMessagePlugin(id=PLUGIN_ID, str="Eagle Material Bridge",
+    registered = c4d.plugins.RegisterMessagePlugin(id=PLUGIN_ID, str="Eagle Material Bridge",
                                       info=0, dat=EagleReceiver())
+    print("[Surface Bridge] {} | C4D {} | {}".format("registered" if registered else "registration failed", c4d.GetC4DVersion(), __file__))

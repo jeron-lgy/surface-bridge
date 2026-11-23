@@ -305,7 +305,7 @@ function updateInstallButton() {
     el("batch").disabled = installing || !count;
     el("batch").textContent = count ? "安装所选版本（" + count + "）" : "安装所选版本";
 }
-function installRow(app) {
+function installRow(app, online) {
     const path = require("path");
     const key = "surfaceBridge.pluginDir." + app.root;
     const previous = installEntries.get(app.root);
@@ -324,8 +324,16 @@ function installRow(app) {
     const detected = app.profiles ? app.locations.map(f=>path.dirname(path.dirname(f)))
         .concat(app.profiles.map(p=>path.join(p,"plugins"))) : [app.repository];
     const choices = [...new Set(detected)];
-    field.value = previous?.field.value ?? localStorage.getItem(key) ?? choices[0] ?? "";
-    field.placeholder = "输入完整目录路径";
+    const liveDirs = [...new Set(online.filter(t => t.session.host === app.name && t.session.receiverPath)
+        .map(t => path.dirname(path.dirname(t.session.receiverPath))))];
+    const standard = app.profiles?.filter(p => /_[0-9a-f]{8}$/i.test(p)) || [];
+    let suggested = choices[0] || "";
+    if (app.profiles?.length > 1) {
+        suggested = standard.length === 1 ? path.join(standard[0], "plugins") : "";
+    }
+    if (liveDirs.length === 1) suggested = liveDirs[0];
+    field.value = previous?.field.value ?? localStorage.getItem(key) ?? suggested;
+    field.placeholder = choices.length > 1 ? "多个候选目录，请按 C4D 的偏好目录选择" : "输入完整目录路径";
     const list = document.createElement("datalist");
     list.id = "locations-" + app.name.replace(/[^a-z0-9]/gi,"");
     choices.forEach(dir => list.append(new Option(dir,dir)));
@@ -395,7 +403,7 @@ async function refreshReceivers(scanDisk) {
     } else el("live").textContent = "读取心跳失败：" + live.reason.message;
     if (scanDisk && disk.status === "fulfilled") {
         for (const root of installEntries.keys()) if (!disk.value.some(a=>a.root === root)) installEntries.delete(root);
-        const rows = disk.value.map(app => installRow(app));
+        const rows = disk.value.map(app => installRow(app, live.value || []));
         updateInstallButton();
         el("installed").replaceChildren(...(rows.length ? rows : ["常用目录未发现 Cinema 4D 或 Blender"]));
     } else if (scanDisk) el("installed").textContent = "检测安装失败：" + disk.reason.message;
