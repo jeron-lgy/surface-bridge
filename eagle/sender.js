@@ -1,4 +1,5 @@
 const EagleOctane = (() => {
+    const t = (typeof SurfaceLocale !== "undefined" ? SurfaceLocale : require("./locale")).t;
     const fs = require("fs").promises;
     const path = require("path");
     const { randomUUID } = require("crypto");
@@ -31,8 +32,8 @@ const EagleOctane = (() => {
         return [session.host || "Cinema 4D", session.project, engines.get(session.engine) || String(session.engine)].join(" · ");
     }
     function issue(session) {
-        if (session.version !== 2 || session.mappingVersion !== 2) return "请更新接收端";
-        if (!engines.has(session.engine)) return "当前渲染器暂不支持";
+        if (session.version !== 2 || session.mappingVersion !== 2) return t("sender.updateTheReceiver");
+        if (!engines.has(session.engine)) return t("sender.unsupportedRenderEngine");
         return "";
     }
 
@@ -62,7 +63,7 @@ const EagleOctane = (() => {
         for (const [role, file] of Object.entries(maps)) {
             const op = options[role];
             if (!accepts(session, role, op)) {
-                skipped.push(path.basename(file) + " · 当前接收端不支持 " + role + (op ? " (" + op + ")" : ""));
+                skipped.push(path.basename(file) + t("sender.unsupportedMapping") + role + (op ? " (" + op + ")" : ""));
                 continue;
             }
             accepted[role] = file;
@@ -75,7 +76,7 @@ const EagleOctane = (() => {
         const online = await discover();
         const sessions = online.filter(({session}) => !issue(session));
         if (!sessions.length) {
-            const error = new Error(online.length ? online.map(t => label(t.session) + " · " + issue(t.session)).join("；") : "暂无在线接收工程");
+            const error = new Error(online.length ? online.map(t => label(t.session) + " · " + issue(t.session)).join("；") : t("sender.noCompatibleProjectOnline"));
             error.code = "NO_TARGET";
             throw error;
         }
@@ -86,11 +87,11 @@ const EagleOctane = (() => {
         } else if (direct) {
             target = candidates[0];
         } else {
-            if (!chooseTarget) throw new Error("请选择接收工程");
+            if (!chooseTarget) throw new Error(t("sender.chooseADestinationProject"));
             const offline = preferred && !candidates.some(t => application(t.session) === preferred);
-            target = candidates[await chooseTarget(candidates, offline ? preferred + " 未在线或当前引擎不兼容" : "")];
+            target = candidates[await chooseTarget(candidates, offline ? preferred + t("sender.isOfflineOrTheEngineIsUnsupported") : "")];
         }
-        if (!target) throw new Error("目标工程已离线，请重新选择");
+        if (!target) throw new Error(t("sender.projectWentOfflineSelectItAgain"));
         return target;
     }
     async function send(name, maps, options = {}, chooseTarget, preferred = "", explicitTarget = null) {
@@ -98,7 +99,7 @@ const EagleOctane = (() => {
         const { directory, session } = target;
         const latest = (await discover()).find(t => t.directory === directory)?.session;
         if (!latest || latest.doc !== session.doc || latest.engine !== session.engine || issue(latest))
-            throw new Error("目标工程或渲染器已变化，请重新发送");
+            throw new Error(t("sender.projectOrEngineChangedSendAgain"));
         const compatible = compatibleMaps(session.engine, maps, options, latest);
         if (!Object.keys(compatible.maps).length)
             return {empty:true, skipped:compatible.skipped, destination:label(session)};
@@ -115,7 +116,7 @@ const EagleOctane = (() => {
                 if (Date.now() / 1000 > payload.expires) {
                     try { await fs.unlink(prefix + ".request"); }
                     catch (err) { if (err.code !== "ENOENT") throw err; await wait(300); continue; }
-                    throw new Error("目标程序正忙，请关闭模态窗口或等操作结束后重试。");
+                    throw new Error(t("sender.applicationIsBusyCloseModalDialogsOrTryAgainLater"));
                 }
                 await wait(250);
                 continue;
@@ -124,7 +125,7 @@ const EagleOctane = (() => {
             if (!result.ok) throw new Error(result.error);
             return {...result, skipped:compatible.skipped, destination:label(session)};
         }
-        throw new Error("目标程序尚未回报结果，请先检查材质管理器，再决定是否重试。");
+        throw new Error(t("sender.noReceiptYetCheckTheMaterialListBeforeRetrying"));
     }
     return { send, discover, label, issue, application, route, compatibleMaps, selectTarget, accepts };
 })();

@@ -1,4 +1,5 @@
 const SurfaceReceivers = (() => {
+    const t = (typeof SurfaceLocale !== "undefined" ? SurfaceLocale : require("./locale")).t;
     const fs = require("fs").promises;
     const path = require("path");
 
@@ -82,7 +83,7 @@ const SurfaceReceivers = (() => {
     }
     async function blenderBundle(bundle) {
         const packages = (await fs.readdir(bundle)).filter(f=>/^eagle_material_bridge-\d+\.\d+\.\d+\.zip$/.test(f));
-        if (packages.length !== 1) throw new Error("随包 Blender 接收器缺失或重复");
+        if (packages.length !== 1) throw new Error(t("receivers.bundledBlenderExtensionIsMissingOrDuplicated"));
         const file = packages[0];
         return {file:path.join(bundle,file), version:file.slice("eagle_material_bridge-".length,-4)};
     }
@@ -106,8 +107,8 @@ const SurfaceReceivers = (() => {
         if (!app.profiles) {
             const command = args => blenderCommand(app.root,args);
             const dir = destination || app.repository;
-            if (!path.isAbsolute(dir)) throw new Error("请输入完整扩展仓库目录");
-            if (await installationStatus(app,dir,pluginRoot) === "newer") throw new Error("已安装更高版本");
+            if (!path.isAbsolute(dir)) throw new Error(t("receivers.enterAnAbsoluteExtensionRepositoryPath"));
+            if (await installationStatus(app,dir,pluginRoot) === "newer") throw new Error(t("receivers.aNewerVersionIsAlreadyInstalled"));
             const normalize = p => path.resolve(p).toLowerCase();
             const {stdout} = await command(["repo-list"]);
             let repo = parseRepositories(stdout).find(r=>normalize(r.dir) === normalize(dir))?.id;
@@ -119,12 +120,12 @@ const SurfaceReceivers = (() => {
             return;
         }
         if (!path.isAbsolute(destination) || !/^[^/\\]+[.]pyp$/i.test(path.basename(destination)) ||
-            path.basename(destination).toLowerCase() !== "eagleoctane.pyp") throw new Error("请选择接收插件位置");
+            path.basename(destination).toLowerCase() !== "eagleoctane.pyp") throw new Error(t("receivers.chooseAReceiverPluginLocation"));
         const dir = path.dirname(destination);
         await fs.mkdir(dir, {recursive:true});
         const previous = await read(destination);
         if (previous && !receiverId.test(previous))
-            throw new Error("此位置已存在不同的插件");
+            throw new Error(t("receivers.aDifferentPluginAlreadyExistsHere"));
         const temp = destination + "." + require("crypto").randomUUID() + ".tmp";
         try {
             await fs.copyFile(path.join(bundle, "EagleOctane.pyp"), temp);

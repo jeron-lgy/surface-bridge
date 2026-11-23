@@ -23,6 +23,20 @@ def main():
     package = f"packages/{metadata['id']}-{metadata['version']}.zip"
     expected = {"manifest.json", "index.html", "panel.css", "logo.png", "plugin.js", "matching.js",
                 "receivers.js", "sender.js", "grid.js", "windows/GridSelection.cs", "packages/EagleOctane.pyp", package}
+    expected.add("locale.js")
+    languages = manifest["languages"]
+    require(manifest["fallbackLanguage"] in languages, "Missing fallback language")
+    locale_keys = None
+    for lang in languages:
+        name = f"_locales/{lang}.json"
+        expected.add(name)
+        catalog = json.loads((PLUGIN / name).read_text(encoding="utf8"))
+        keys = {f"{group}.{key}" for group, strings in catalog.items() for key, value in strings.items() if value}
+        require(locale_keys is None or locale_keys == keys, f"Incomplete locale: {lang}")
+        locale_keys = keys
+    for script in PLUGIN.glob("*.js"):
+        for key in re.findall(r'\bt\("([\w.]+)"', script.read_text(encoding="utf8")):
+            require(key in locale_keys, f"Missing translation: {key}")
     actual = {p.relative_to(PLUGIN).as_posix() for p in PLUGIN.rglob("*") if p.is_file()}
     require(actual == expected, f"Unexpected or missing Eagle files: {sorted(actual ^ expected)}")
     html = (PLUGIN / manifest["main"]["url"]).read_text(encoding="utf8")

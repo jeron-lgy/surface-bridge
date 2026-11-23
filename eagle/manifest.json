@@ -1,11 +1,33 @@
 {
   "id": "e885d998-7a93-46b4-a386-1d4856284b4b",
-  "name": "Surface Bridge",
-  "version": "0.5.3",
-  "description": "检测本机接收端，从 Eagle 发送贴图到 Cinema 4D 或 Blender 并创建材质。",
+  "name": "{{manifest.name}}",
+  "version": "0.6.0",
+  "description": "{{manifest.description}}",
   "platform": "win",
   "arch": "all",
   "logo": "/logo.png",
-  "keywords": ["C4D", "Octane", "Redshift", "Blender", "发送材质", "材质", "PBR"],
-  "main": {"url": "index.html", "width": 740, "height": 640, "minWidth": 360, "minHeight": 230, "resizable": true, "multiple": false}
+  "keywords": [
+    "C4D",
+    "Octane",
+    "Redshift",
+    "Blender",
+    "发送材质",
+    "材质",
+    "PBR"
+  ],
+  "main": {
+    "url": "index.html",
+    "width": 740,
+    "height": 640,
+    "minWidth": 360,
+    "minHeight": 230,
+    "resizable": true,
+    "multiple": false
+  },
+  "languages": [
+    "en",
+    "zh_CN"
+  ],
+  "fallbackLanguage": "en",
+  "devTools": false
 }

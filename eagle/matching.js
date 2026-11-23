@@ -1,29 +1,34 @@
 const TextureMaps = (() => {
+    const t = (typeof SurfaceLocale !== "undefined" ? SurfaceLocale : require("./locale")).t;
     // Multi-word aliases also match separated or camel-case words.
     const definitions = {
-        albedo: ["基础色", "basecolor basecolour albedo diffusecolor diffusecolour diffuse diff dff col color colour basecol bc alb dif d 底色 基础色 基本色 漫反射 固有色 颜色"],
-        roughness: ["粗糙度", "roughness rough rgh ruf r 粗糙度 粗糙"],
-        gloss: ["光滑度 → 粗糙度", "glossiness gloss smoothness glossy gls 光泽度 光滑度 平滑度 光泽"],
-        metallic: ["金属度", "metalness metallic metalnessmap metallicity metal mtl met m 金属性 金属度 金属"],
-        normal: ["法线", "normalgl normalopengl normentgl normalmap tangentnormal normals normal norm nor nrm nml n 法线贴图 法线 法線"],
-        normalDX: ["DirectX 法线", "normaldirectx normaldx dxnormal nrmdx nordx nmldx dxn DirectX法线"],
-        bump: ["凹凸", "bumpheight bumpmap bump bmp 凹凸 凹凸度"],
-        displacement: ["置换", "displacement displacementheight displace disp heightmap height depth hgt dsp 位移 置换 高度"],
-        specular: ["高光", "specularlevel specularweight specularintensity specularcolor specular spec spc reflectioncolor reflectivity reflection refl 高光强度 高光 反射强度 反射率"],
-        opacity: ["不透明度", "opacity opacitymask alphamask cutoutopacity cutout alpha opac 不透明度 不透明 裁切 蒙版"],
-        transparency: ["透明度 → 不透明度", "transparency transparent 透明度"],
-        anisotropy: ["各向异性强度", "anisotropylevel anisotropystrength anisotropyweight anisotropicstrength anisotropy anisotropic aniso 各向异性强度 各向异性"],
-        rotation: ["各向异性旋转", "anisotropyangle anisotropyrotation anisotropicrotation anisoangle anisorotation 各向异性角度 各向异性旋转"],
-        coat: ["涂层", "clearcoatweight clearcoatlevel clearcoat coatweight coatingweight 清漆权重 清漆强度"],
-        coatRoughness: ["涂层粗糙度", "clearcoatroughness coatroughness coatingroughness 清漆粗糙度 涂层粗糙度"],
-        sheen: ["绒光", "sheenweight sheenlevel sheen 绒光强度 绒光"],
-        sheenRoughness: ["绒光粗糙度", "sheenroughness 绒光粗糙度"],
-        ao: ["环境遮蔽", "ambientocclusion occlusion ao 环境遮蔽 环境光遮蔽 环境闭塞"],
-        orm: ["ORM · 遮蔽 / 粗糙 / 金属", "orm arm aoroughmetal aoroughnessmetallic aoroughnessmetalness occlusionroughnessmetallic occlusionroughnessmetalness ambientocclusionroughnessmetallic"],
-        metallicRoughness: ["glTF · 粗糙 G / 金属 B", "metallicroughness"],
-        rma: ["RMA · 粗糙 / 金属 / 遮蔽", "rma roughnessmetallicambientocclusion roughnessmetalnessao roughnessmetallicao"],
-        mra: ["MRA · 金属 / 粗糙 / 遮蔽", "mra metalnessroughnessao metallicroughnessao"]
+        albedo: ["matching.baseColor", "basecolor basecolour albedo diffusecolor diffusecolour diffuse diff dff col color colour basecol bc alb dif d 底色 基础色 基本色 漫反射 固有色 颜色"],
+        roughness: ["matching.roughness", "roughness rough rgh ruf r 粗糙度 粗糙"],
+        gloss: ["matching.glossToRoughness", "glossiness gloss smoothness glossy gls 光泽度 光滑度 平滑度 光泽"],
+        metallic: ["matching.metallic", "metalness metallic metalnessmap metallicity metal mtl met m 金属性 金属度 金属"],
+        normal: ["matching.normal", "normalgl normalopengl normentgl normalmap tangentnormal normals normal norm nor nrm nml n 法线贴图 法线 法線"],
+        normalDX: ["matching.directxNormal", "normaldirectx normaldx dxnormal nrmdx nordx nmldx dxn DirectX法线"],
+        bump: ["matching.bump", "bumpheight bumpmap bump bmp 凹凸 凹凸度"],
+        displacement: ["matching.displacement", "displacement displacementheight displace disp heightmap height depth hgt dsp 位移 置换 高度"],
+        specular: ["matching.specular", "specularlevel specularweight specularintensity specularcolor specular spec spc reflectioncolor reflectivity reflection refl 高光强度 高光 反射强度 反射率"],
+        opacity: ["matching.opacity", "opacity opacitymask alphamask cutoutopacity cutout alpha opac 不透明度 不透明 裁切 蒙版"],
+        transparency: ["matching.transparencyToOpacity", "transparency transparent 透明度"],
+        anisotropy: ["matching.anisotropy", "anisotropylevel anisotropystrength anisotropyweight anisotropicstrength anisotropy anisotropic aniso 各向异性强度 各向异性"],
+        rotation: ["matching.anisotropyRotation", "anisotropyangle anisotropyrotation anisotropicrotation anisoangle anisorotation 各向异性角度 各向异性旋转"],
+        coat: ["matching.coat", "clearcoatweight clearcoatlevel clearcoat coatweight coatingweight 清漆权重 清漆强度"],
+        coatRoughness: ["matching.coatRoughness", "clearcoatroughness coatroughness coatingroughness 清漆粗糙度 涂层粗糙度"],
+        sheen: ["matching.sheen", "sheenweight sheenlevel sheen 绒光强度 绒光"],
+        sheenRoughness: ["matching.sheenRoughness", "sheenroughness 绒光粗糙度"],
+        ao: ["matching.ambientOcclusion", "ambientocclusion occlusion ao 环境遮蔽 环境光遮蔽 环境闭塞"],
+        orm: ["matching.ormOcclusionRoughnessMetallic", "orm arm aoroughmetal aoroughnessmetallic aoroughnessmetalness occlusionroughnessmetallic occlusionroughnessmetalness ambientocclusionroughnessmetallic"],
+        metallicRoughness: ["matching.gltfRoughnessGMetallicB", "metallicroughness"],
+        rma: ["matching.rmaRoughnessMetallicOcclusion", "rma roughnessmetallicambientocclusion roughnessmetalnessao roughnessmetallicao"],
+        mra: ["matching.mraMetallicRoughnessOcclusion", "mra metalnessroughnessao metallicroughnessao"]
     };
+    for (const pair of Object.values(definitions)) {
+        const key = pair[0];
+        Object.defineProperty(pair, 0, {get: () => t(key)});
+    }
     const target = {gloss:"roughness", transparency:"opacity", normalDX:"normal"};
     const packed = {
         orm:["ao","roughness","metallic"], rma:["roughness","metallic","ao"],
@@ -51,14 +56,14 @@ const TextureMaps = (() => {
         stem = stem.replace(/((?:^|[._ -])(?:col|color|diff|alb|nrm|nor|normal|refl|roughness|rough|gloss|disp|bump|ao)(?:16)?[._ -](?:\d+k|\d{3,5}))[._ -]+(?:metalness|specular)(?:workflow)?$/i, "$1");
         const raw = wordsOf(stem);
         if (raw.some(t => /^(preview|thumbnail|thumb|swatch|renderball|预览|缩略|效果图)/.test(t))) return {preview:true};
-        if (!extensions.test(extension)) return {reason:"文件格式暂不支持"};
-        if (mismatch) return {reason:"素材编号与文件夹不符"};
-        if (!item.filePath) return {reason:"原图路径不可用"};
-        if (/(?:^|[._ -])(?!1024(?:$|[._ -]))1[01]\d{2}(?=$|[._ -])/.test(stem) || /<udim>/i.test(stem)) return {reason:"UDIM 分块需要单独设置"};
+        if (!extensions.test(extension)) return {reason:t("matching.unsupportedFileType")};
+        if (mismatch) return {reason:t("matching.assetIdDiffersFromTheFolder")};
+        if (!item.filePath) return {reason:t("matching.originalFilePathUnavailable")};
+        if (/(?:^|[._ -])(?!1024(?:$|[._ -]))1[01]\d{2}(?=$|[._ -])/.test(stem) || /<udim>/i.test(stem)) return {reason:t("matching.udimRequiresSeparateSetup")};
         const tokens = raw.filter(t => !/^\d+$|^(?:map|texture|tex|bit|bits|k|px|srgb|linear|rgb|raw|tiles?|pbr|jpg|png|exr|tif|uhd|hires)$/.test(t));
         const compact = tokens.join("");
         if (/scattering|subsurface|thickness|emissi|objectspace|bentnormal|coatnormal|sheennormal|vector(displacement|disp)|specularglossiness|diffuseillumination/.test(compact))
-            return {reason:"需单独的材质节点"};
+            return {reason:t("matching.requiresADedicatedShaderNode")};
         // Prefer a whole compound such as clearcoat_roughness over its final word.
         const candidates = [];
         for (let end = tokens.length; end > 0; --end) {
@@ -73,7 +78,7 @@ const TextureMaps = (() => {
                 }
             }
         }
-        if (!candidates.length) return {reason:"命名未识别"};
+        if (!candidates.length) return {reason:t("matching.unrecognizedFilename")};
         let {role} = candidates[0];
         if (role === "normal" && /directx|(?:^|[^a-z])dx(?:[^a-z]|$)/i.test(stem)) role = "normalDX";
         return {role};
@@ -91,7 +96,7 @@ const TextureMaps = (() => {
             if (!row.role) return false;
             const supported = packed[row.role] ? packed[row.role].some((slot,i) => slot && accepts(slot,"RGB"[i])) :
                 accepts(target[row.role] || row.role, operation(row.role));
-            if (!supported) unused.set(row, "当前接收端不支持此映射");
+            if (!supported) unused.set(row, t("matching.mappingUnsupportedByThisReceiver"));
             return supported;
         });
         const maps = {}, options = {}, conflicts = new Set();
@@ -105,8 +110,8 @@ const TextureMaps = (() => {
         const roles = new Set(rows.map(row=>row.role));
         for (const row of rows.filter(row=>row.role && !packed[row.role])) {
             const slot = target[row.role] || row.role;
-            if (slot !== row.role && roles.has(slot)) { unused.set(row,"已优先采用直接通道"); continue; }
-            if (slot === "ao" && !roles.has("albedo")) {unused.set(row,"缺少可与 AO 相乘的基础色"); continue;}
+            if (slot !== row.role && roles.has(slot)) { unused.set(row,t("matching.directChannelTakesPriority")); continue; }
+            if (slot === "ao" && !roles.has("albedo")) {unused.set(row,t("matching.noBaseColorToMultiplyWithAo")); continue;}
             add(slot, row, operation(row.role));
         }
         const direct = new Set(Object.keys(maps));
@@ -117,7 +122,7 @@ const TextureMaps = (() => {
                 add(slot,row,["R","G","B"][index]);
                 used = true;
             });
-            if (!used) unused.set(row,"已采用独立贴图");
+            if (!used) unused.set(row,t("matching.separateMapsTakePriority"));
         }
         return {maps, options, conflicts:[...conflicts], unused};
     }
