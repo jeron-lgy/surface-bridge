@@ -36,7 +36,8 @@ const TextureMaps = (() => {
     };
     const extensions = /^(png|jpe?g|tiff?|exr|bmp|tga)$/i;
     const aliases = new Map();
-    for (const [role, [, words]] of Object.entries(definitions)) {
+    for (const [role, definition] of Object.entries(definitions)) {
+        const words = definition[1];
         for (const word of words.toLowerCase().split(" ")) aliases.set(word, role);
     }
     const idOf = name => name.match(/(?:^|[^a-z\d])(?:gsg[_ -]*)?(mc\d+)[_ -]+(a\d+)(?!\d)/i)?.slice(1).join("/").toLowerCase();

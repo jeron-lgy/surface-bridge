@@ -1,3 +1,4 @@
+(() => {
 const t = SurfaceLocale.t;
 const el = id => document.getElementById(id);
 const labels = TextureMaps.definitions;
@@ -10,7 +11,7 @@ async function syncTheme(theme) {
     document.documentElement.dataset.theme = name === "AUTO"
         ? (await eagle.app.isDarkColors() ? "DARK" : "LIGHT") : name;
 }
-eagle.onPluginCreate(plugin => { pluginPath = plugin.path; SurfaceLocale.apply(document); return syncTheme(); });
+eagle.onPluginCreate(plugin => { pluginPath = plugin.path; SurfaceLocale.apply(document, plugin.path); return syncTheme(); });
 eagle.onThemeChanged(syncTheme);
 el("close").onclick = () => window.close();
 
@@ -306,7 +307,7 @@ async function runImport() {
 el("manual").onclick = chooseFolderManually;
 el("read-again").onclick = runImport;
 el("default-app").onchange = () => localStorage.setItem(preferenceKey, el("default-app").value);
-eagle.onPluginRun(runImport);
+
 
 const receiverDialog = el("receivers");
 let receiverTimer, scanId = 0;
@@ -457,3 +458,6 @@ receiverDialog.addEventListener("close", () => {
     receiverTimer = null;
     ++scanId;
 });
+
+eagle.onPluginRun(runImport);
+})();
