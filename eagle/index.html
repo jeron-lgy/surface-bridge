@@ -1,18 +1,19 @@
 <!doctype html>
 <html lang="zh-CN" data-theme="DARK">
-<head><meta charset="utf-8"><title>Surface Bridge · 材质桥</title><link rel="stylesheet" href="panel.css"></head>
+<head><meta charset="utf-8"><title>Surface Bridge</title><link rel="stylesheet" href="panel.css"></head>
 <body>
+<nav><strong>Surface Bridge</strong><button id="manage">设置与接收端</button></nav>
 <main>
-  <nav><button id="manage">接收端管理</button></nav>
-  <header><span id="indicator" aria-hidden="true"></span><div><h1 id="status" role="status">正在读取文件夹…</h1><p id="name"></p></div></header>
+  <header><span id="indicator" aria-hidden="true"></span><div><h1 id="status" role="status">发送材质</h1><p id="name"></p></div></header>
   <p id="message" role="status"></p>
   <section id="chooser" hidden><label for="filter">子文件夹</label><input id="filter" type="search" placeholder="搜索文件夹名称或编号"><div id="folders"></div></section>
   <section id="mapping" hidden><h2>贴图映射</h2><div id="rows"></div></section>
   <details id="omitted" hidden><summary></summary><ul></ul></details>
 </main>
-<footer><button id="back" hidden>返回上级</button><button id="read-again" hidden>读取所选文件夹</button><button id="use-parent" hidden>读取当前目录的贴图</button><button id="close">关闭</button><button id="submit" class="primary" hidden>创建材质</button></footer>
+<footer><button id="back" hidden>返回上级</button><button id="read-again">读取当前选择</button><button id="manual" hidden>浏览目录</button><button id="use-parent" hidden>读取当前目录的贴图</button><button id="close">关闭</button><button id="submit" class="primary" hidden>发送材质</button></footer>
 <dialog id="receivers" aria-labelledby="receiver-title">
-  <header><h1 id="receiver-title">接收端管理</h1><button id="dismiss">返回</button></header>
+  <header><h1 id="receiver-title">设置与接收端</h1><button id="dismiss">返回</button></header>
+  <label><input type="checkbox" id="confirm-target"> 即使只有一个在线工程，也让我选择目标</label>
   <section><h2>在线工程</h2><div id="live" aria-live="polite"></div></section>
   <section><h2>本机安装</h2><div id="installed"></div></section>
   <footer><small id="checked" role="status"></small><button id="refresh">重新检测</button></footer>

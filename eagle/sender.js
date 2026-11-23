@@ -36,14 +36,14 @@ const EagleOctane = (() => {
         return "";
     }
 
-    async function send(name, maps, options = {}, chooseTarget) {
+    async function send(name, maps, options = {}, chooseTarget, confirmTarget = false) {
         const online = await discover();
         const sessions = online.filter(({session}) => !issue(session));
         if (online.length && !sessions.length)
             throw new Error(online.map(({session}) => label(session) + " · " + issue(session)).join("；"));
         if (!sessions.length) throw new Error("请打开已安装材质接收插件的 Cinema 4D 或 Blender，并等待工程就绪。");
         let target = sessions[0];
-        if (sessions.length > 1) {
+        if (sessions.length > 1 || confirmTarget) {
             if (!chooseTarget) throw new Error("请选择接收工程");
             target = sessions[await chooseTarget(sessions.map(({session}) =>
                 label(session)))];

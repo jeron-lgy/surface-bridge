@@ -15,7 +15,8 @@ el("close").onclick = () => window.close();
 
 function display(state, status, message = "") {
     document.body.dataset.state = state;
-    el("read-again").hidden = true;
+    el("read-again").hidden = !["home", "error", "ready", "success"].includes(state);
+    el("manual").hidden = !["home", "error"].includes(state);
     el("status").textContent = status;
     el("name").textContent = current()?.name || "";
     el("message").textContent = message;
@@ -113,7 +114,7 @@ async function send() {
     busy = true;
     display("loading", "正在创建材质…");
     try {
-        const result = await EagleOctane.send(current().name, maps, options, chooseTarget);
+        const result = await EagleOctane.send(current().name, maps, options, chooseTarget, el("confirm-target").checked);
         busy = false;
         display("success", "已创建材质", result.project + " · " + result.channels.length +
             " 个通道 · " + (result.copied ? "贴图已归档到工程" : "引用 Eagle 原图"));
@@ -154,7 +155,9 @@ async function openFolder(folder, push = true) {
         } else if (plan.conflicts.length || rows.some(r=>r.reason==="命名未识别")) {
             review();
         } else if (Object.keys(plan.maps).length) {
-            await send();
+            display("ready", "材质已就绪", Object.keys(plan.maps).length + " 个贴图通道");
+            el("submit").hidden = false;
+            el("submit").disabled = false;
         } else {
             display("review", items.length ? "没有可直接连接的贴图" : "文件夹为空");
             showSkipped(rows.map(r=>r.item.name + " · " + (r.preview?"预览图":plan.unused.get(r) || r.reason || "缺少配套贴图")));
@@ -164,7 +167,7 @@ async function openFolder(folder, push = true) {
 }
 el("back").onclick = () => { if (!busy) {folders.pop(); void openFolder(current(),false);} };
 el("use-parent").onclick = () => { if (!busy) void openFolder(current(), false); };
-let receivedRun = false;
+
 async function readSelection() {
     let timer;
     try {
@@ -200,8 +203,7 @@ function libraryFolders() {
     });
 }
 
-async function chooseFolderManually() {
-    display("loading", "正在读取素材库目录…");
+async function folderChoices() {
     const roots = await libraryFolders();
     const choices = [];
     function visit(folder, parentPath) {
@@ -210,24 +212,48 @@ async function chooseFolderManually() {
         for (const child of folder.children || []) visit(child, label);
     }
     for (const root of roots) visit(root, "");
-    folders = [];
-    rows = [];
-    display("choose", "请选择要发送的文件夹", "Eagle 未返回当前选择。可输入 A027 或文件夹名称，再点击对应目录。");
+    return choices;
+}
+
+async function chooseFolderManually() {
+    if (busy) return;
+    busy = true;
+    display("loading", "正在读取素材库目录…");
+    try {
+        const choices = await folderChoices();
+        folders = []; rows = [];
+        display("choose", "浏览素材目录");
     if (choices.length) offerChildren(choices);
     else display("error", "素材库中没有可选文件夹");
+    } catch (error) { display("error", "读取目录失败", error.message); }
+    finally { busy = false; }
 }
 
 async function runImport() {
-    receivedRun = true;
+
     if (busy) return;
     busy = true;
     try {
         display("loading", "正在读取 Eagle 选择…");
         let selected;
         try { selected = await readSelection(); }
-        catch { await chooseFolderManually(); return; }
+        catch { selected = []; }
         folders = []; rows = [];
-        if (selected.length !== 1) {display("error","请选择一个材质文件夹","打开素材目录，单击网格中的文件夹，再点击绿色方块。");return;}
+        if (!selected.length) {
+            const names = await EagleGrid.read(pluginPath || eagle.plugin?.path);
+            if (names?.length === 1) {
+                const matches = (await folderChoices()).filter(f => f.name === names[0]);
+                if (matches.length === 1) {
+                    busy = false;
+                    await openFolder(matches[0]);
+                    return;
+                }
+            }
+        }
+        if (selected.length !== 1) {
+            display("error", "未能确定当前材质", "可双击 Eagle 中的材质文件夹后重新读取，或手动浏览目录。");
+            return;
+        }
         const parent = selected[0];
         let target = parent;
         if (parent.children?.length) {
@@ -235,7 +261,7 @@ async function runImport() {
             const choice = EagleGrid.resolve(parent, await EagleGrid.read(pluginPath || eagle.plugin?.path));
             let active;
             try { active = await readSelection(); }
-            catch { await chooseFolderManually(); return; }
+            catch { display("error", "无法确认当前目录", "请重新读取当前选择。"); return; }
             if (active.length !== 1 || active[0].id !== parent.id) {
                 display("error", "当前目录已切换", "请在目标目录中重新点击绿色方块。");
                 return;
@@ -259,14 +285,18 @@ async function runImport() {
     } catch (error) {display("error","导入未完成",error.message);}
     finally {busy = false;el("back").hidden=folders.length<2;}
 }
-eagle.onPluginRun(runImport);
+function home() {
+    if (busy) return;
+    folders = []; rows = [];
+    display("home", "发送材质", "读取 Eagle 中已选的材质，确认后发送。");
+}
+home();
+eagle.onPluginRun(home);
+el("manual").onclick = chooseFolderManually;
 el("read-again").onclick = runImport;
-// Eagle can finish opening a window during a plugin reload without delivering the run event.
-window.addEventListener("load", () => setTimeout(() => {
-    if (receivedRun) return;
-    display("choose", "等待读取 Eagle 选择", "读取当前选中的文件夹即可继续导入。");
-    el("read-again").hidden = false;
-}, 2500));
+const confirmTarget = el("confirm-target");
+confirmTarget.checked = localStorage.getItem("surfaceBridge.confirmTarget") === "true";
+confirmTarget.onchange = () => localStorage.setItem("surfaceBridge.confirmTarget", String(confirmTarget.checked));
 
 const receiverDialog = el("receivers");
 let receiverTimer, scanId = 0;

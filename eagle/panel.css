@@ -43,3 +43,4 @@ dialog header,dialog footer {align-items:center;justify-content:space-between}
 dialog footer {margin-top:14px;padding:10px 0 0}
 dialog article {border-top:1px solid var(--line);padding:7px 0;overflow-wrap:anywhere}
 dialog small {color:var(--muted);display:block;overflow-wrap:anywhere}
+nav {align-items:center;justify-content:space-between;padding:8px 16px;border-bottom:1px solid var(--line);margin:0} dialog input[type=checkbox] {width:auto;margin:0 5px 0 0} footer {flex-wrap:wrap}
