@@ -7,7 +7,7 @@ const EagleOctane = (() => {
         return JSON.parse(await fs.readFile(file, "utf8"));
     }
 
-    async function send(name, maps, options = {}) {
+    async function send(name, maps, options = {}, chooseTarget) {
         const base = path.join(process.env.LOCALAPPDATA, "EagleMaterialBridgeV2");
         const sessions = [];
         let entries = [];
@@ -22,9 +22,15 @@ const EagleOctane = (() => {
                 sessions.push({ directory, session });
             }
         }
-        if (!sessions.length) throw new Error("请打开已安装材质接收插件的 Cinema 4D，并等待工程就绪。");
-        if (sessions.length > 1) throw new Error("有多个 C4D 接收端在线，请保留一个后再发送。");
-        const { directory, session } = sessions[0];
+        if (!sessions.length) throw new Error("请打开已安装材质接收插件的 Cinema 4D 或 Blender，并等待工程就绪。");
+        let target = sessions[0];
+        if (sessions.length > 1) {
+            if (!chooseTarget) throw new Error("请选择接收工程");
+            target = sessions[await chooseTarget(sessions.map(({session}) =>
+                (session.host || "Cinema 4D") + " · " + session.project + " · " + session.engine))];
+            if (!target) throw new Error("目标工程无效");
+        }
+        const { directory, session } = target;
         if (session.mappingVersion !== 2) throw new Error("请在 C4D 重载新版 Eagle 接收插件，或重新启动 C4D。");
         const prefix = path.join(directory, randomUUID());
         const payload = { name, maps, options, doc: session.doc, engine: session.engine, expires: Date.now() / 1000 + 25 };

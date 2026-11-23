@@ -87,13 +87,33 @@ function review() {
     showSkipped(rows.filter(r=>!r.editable).map(r=>r.item.name+" · "+(r.preview?"预览图":r.reason)));
     offerChildren();
 }
+function chooseTarget(labels) {
+    display("choose", "选择接收工程");
+    el("chooser").hidden = false;
+    el("filter").parentElement.querySelector("label").hidden = true;
+    el("filter").hidden = true;
+    return new Promise(resolve => {
+        el("folders").replaceChildren(...labels.map((label, index) => {
+            const button = document.createElement("button");
+            button.textContent = label;
+            button.onclick = () => {
+                el("filter").hidden = false;
+                el("filter").parentElement.querySelector("label").hidden = false;
+                display("loading", "正在创建材质…");
+                resolve(index);
+            };
+            return button;
+        }));
+    });
+}
+
 async function send() {
     const {maps,options,conflicts,unused} = TextureMaps.build(rows);
     if (conflicts.length || !Object.keys(maps).length) {review(); return;}
     busy = true;
     display("loading", "正在创建材质…");
     try {
-        const result = await EagleOctane.send(current().name, maps, options);
+        const result = await EagleOctane.send(current().name, maps, options, chooseTarget);
         busy = false;
         display("success", "已创建材质", result.project + " · " + result.channels.length +
             " 个通道 · " + (result.copied ? "贴图已归档到工程" : "引用 Eagle 原图"));
