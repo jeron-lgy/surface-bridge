@@ -45,6 +45,23 @@ const EagleOctane = (() => {
         return { candidates: matches.length ? matches : sessions, direct: matches.length === 1 };
     }
 
+    function compatibleMaps(engine, maps, options) {
+        const supported = new Set(["albedo", "metallic", "roughness", "normal", "anisotropy", "rotation"]);
+        const redshift = engine === 1036219;
+        if (!redshift) supported.add("opacity");
+        const accepted = {}, operations = {}, skipped = [];
+        for (const [role, file] of Object.entries(maps)) {
+            const op = options[role];
+            if (engine !== 1029525 && (!supported.has(role) || (op && !(redshift && role === "normal" && op === "flipY")))) {
+                skipped.push(path.basename(file) + " · 当前接收端不支持 " + role + (op ? " (" + op + ")" : ""));
+                continue;
+            }
+            accepted[role] = file;
+            if (op) operations[role] = op;
+        }
+        return {maps:accepted, options:operations, skipped};
+    }
+
     async function send(name, maps, options = {}, chooseTarget, preferred = "", explicitTarget = null) {
         const online = await discover();
         const sessions = online.filter(({session}) => !issue(session));
@@ -69,8 +86,11 @@ const EagleOctane = (() => {
         const latest = (await discover()).find(t => t.directory === directory)?.session;
         if (!latest || latest.doc !== session.doc || latest.engine !== session.engine || issue(latest))
             throw new Error("目标工程或渲染器已变化，请重新发送");
+        const compatible = compatibleMaps(session.engine, maps, options);
+        if (!Object.keys(compatible.maps).length)
+            return {empty:true, skipped:compatible.skipped, destination:label(session)};
         const prefix = path.join(directory, randomUUID());
-        const payload = { name, maps, options, doc: session.doc, engine: session.engine, expires: Date.now() / 1000 + 25 };
+        const payload = { name, maps:compatible.maps, options:compatible.options, doc: session.doc, engine: session.engine, expires: Date.now() / 1000 + 25 };
         await fs.writeFile(prefix + ".pending", JSON.stringify(payload), { flag: "wx" });
         await fs.rename(prefix + ".pending", prefix + ".request");
         const end = Date.now() + 120000;
@@ -89,10 +109,10 @@ const EagleOctane = (() => {
             }
             await fs.unlink(prefix + ".result");
             if (!result.ok) throw new Error(result.error);
-            return {...result, destination:label(session)};
+            return {...result, skipped:compatible.skipped, destination:label(session)};
         }
         throw new Error("目标程序尚未回报结果，请先检查材质管理器，再决定是否重试。");
     }
-    return { send, discover, label, issue, application, route };
+    return { send, discover, label, issue, application, route, compatibleMaps };
 })();
 if (typeof module !== "undefined") module.exports = EagleOctane;

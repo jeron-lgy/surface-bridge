@@ -131,6 +131,14 @@ async function send(explicitTarget = null) {
     try {
         const result = await EagleOctane.send(current().name, maps, options, chooseTarget, localStorage.getItem(preferenceKey) || "", explicitTarget);
         busy = false;
+        const skipped = rows.filter(r=>!r.role || unused.has(r)).map(r=>
+            r.item.name + " · " + (unused.get(r) || (r.preview?"预览图":r.reason || "手动跳过")));
+        skipped.push(...result.skipped);
+        if (result.empty) {
+            display("review", "已跳过全部贴图", result.destination);
+            showSkipped(skipped);
+            return;
+        }
         display("success", "已创建 " + result.name, (result.visibility ? result.visibility + " · " : "") + result.destination + " · " + result.channels.length +
             " 个通道 · " + (result.copied ? "贴图已归档到工程" : "引用 Eagle 原图"));
         el("mapping").hidden = false;
@@ -142,8 +150,7 @@ async function send(explicitTarget = null) {
             info.textContent = labels[slot][0] + ({invert:" · 反相",flipY:" · 翻转 Y",R:" · R",G:" · G",B:" · B"}[options[slot]] || "");
             row.append(info); return row;
         }));
-        showSkipped(rows.filter(r=>!r.role || unused.has(r)).map(r=>
-            r.item.name + " · " + (unused.get(r) || (r.preview?"预览图":r.reason || "手动跳过"))));
+        showSkipped(skipped);
     } catch (error) {
         busy = false;
         display("error", "导入未完成", error.message || String(error));
@@ -169,13 +176,13 @@ async function openFolder(folder, push = true, implicit = false) {
         const plan = TextureMaps.build(rows);
         busy = false;
         const hasResolutions = folder.children?.some(child => /^(?:[124816]+k|1024|2048|4096|8192)$/i.test(child.name.trim()));
-        if (implicit && !hasResolutions && !Object.keys(plan.maps).length && !rows.some(r=>r.reason==="命名未识别")) {
+        if (implicit && !hasResolutions && !Object.keys(plan.maps).length) {
             display("home", "当前未选择材质");
             await openSettings();
-        } else if (folder.children?.length && !Object.keys(plan.maps).length && !rows.some(r=>r.reason==="命名未识别")) {
+        } else if (folder.children?.length && !Object.keys(plan.maps).length) {
             display("choose", "选择要导入的材质", "当前文件夹包含 " + folder.children.length + " 个子文件夹。");
             offerChildren();
-        } else if (plan.conflicts.length || rows.some(r=>r.reason==="命名未识别")) {
+        } else if (plan.conflicts.length) {
             review();
         } else if (Object.keys(plan.maps).length) {
             await send();
