@@ -1,7 +1,7 @@
 {
   "id": "e885d998-7a93-46b4-a386-1d4856284b4b",
   "name": "Surface Bridge",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "检测本机接收端，从 Eagle 发送贴图到 Cinema 4D 或 Blender 并创建材质。",
   "platform": "win",
   "arch": "all",

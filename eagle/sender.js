@@ -45,14 +45,23 @@ const EagleOctane = (() => {
         return { candidates: matches.length ? matches : sessions, direct: matches.length === 1 };
     }
 
-    function compatibleMaps(engine, maps, options) {
-        const supported = new Set(["albedo", "metallic", "roughness", "normal", "anisotropy", "rotation"]);
-        const redshift = engine === 1036219;
-        if (!redshift) supported.add("opacity");
+    function accepts(session, role, op = "") {
+        if (session.capabilities) {
+            const ops = session.capabilities[role];
+            return Array.isArray(ops) && ops.includes(op);
+        }
+        // Protocol v2 receivers released before capability advertisement.
+        if (session.engine === 1029525) return true;
+        const redshift = session.engine === 1036219;
+        const base = ["albedo", "metallic", "roughness", "normal", "anisotropy", "rotation"];
+        return (base.includes(role) || (!redshift && role === "opacity")) &&
+            (!op || (redshift && role === "normal" && op === "flipY"));
+    }
+    function compatibleMaps(engine, maps, options, session = {engine}) {
         const accepted = {}, operations = {}, skipped = [];
         for (const [role, file] of Object.entries(maps)) {
             const op = options[role];
-            if (engine !== 1029525 && (!supported.has(role) || (op && !(redshift && role === "normal" && op === "flipY")))) {
+            if (!accepts(session, role, op)) {
                 skipped.push(path.basename(file) + " · 当前接收端不支持 " + role + (op ? " (" + op + ")" : ""));
                 continue;
             }
@@ -62,7 +71,7 @@ const EagleOctane = (() => {
         return {maps:accepted, options:operations, skipped};
     }
 
-    async function send(name, maps, options = {}, chooseTarget, preferred = "", explicitTarget = null) {
+    async function selectTarget(chooseTarget, preferred = "", explicitTarget = null) {
         const online = await discover();
         const sessions = online.filter(({session}) => !issue(session));
         if (!sessions.length) {
@@ -82,11 +91,15 @@ const EagleOctane = (() => {
             target = candidates[await chooseTarget(candidates, offline ? preferred + " 未在线或当前引擎不兼容" : "")];
         }
         if (!target) throw new Error("目标工程已离线，请重新选择");
+        return target;
+    }
+    async function send(name, maps, options = {}, chooseTarget, preferred = "", explicitTarget = null) {
+        const target = await selectTarget(chooseTarget, preferred, explicitTarget);
         const { directory, session } = target;
         const latest = (await discover()).find(t => t.directory === directory)?.session;
         if (!latest || latest.doc !== session.doc || latest.engine !== session.engine || issue(latest))
             throw new Error("目标工程或渲染器已变化，请重新发送");
-        const compatible = compatibleMaps(session.engine, maps, options);
+        const compatible = compatibleMaps(session.engine, maps, options, latest);
         if (!Object.keys(compatible.maps).length)
             return {empty:true, skipped:compatible.skipped, destination:label(session)};
         const prefix = path.join(directory, randomUUID());
@@ -113,6 +126,6 @@ const EagleOctane = (() => {
         }
         throw new Error("目标程序尚未回报结果，请先检查材质管理器，再决定是否重试。");
     }
-    return { send, discover, label, issue, application, route, compatibleMaps };
+    return { send, discover, label, issue, application, route, compatibleMaps, selectTarget, accepts };
 })();
 if (typeof module !== "undefined") module.exports = EagleOctane;

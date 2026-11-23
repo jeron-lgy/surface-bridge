@@ -88,7 +88,8 @@ def tick():
     current = target()
     if time.monotonic() - last_beat > 2:
         write(directory / "session.json", dict(current, version=2, mappingVersion=2,
-              host="Blender " + bpy.app.version_string, updated=time.time()))
+              host="Blender " + bpy.app.version_string, capabilities={role: [""] for role in PORTS},
+              receiverPath=__file__, updated=time.time()))
         last_beat = time.monotonic()
     for job in directory.glob("*.request"):
         working = job.with_suffix(".working")

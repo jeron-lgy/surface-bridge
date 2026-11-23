@@ -44,49 +44,78 @@ const SurfaceReceivers = (() => {
             if (!version || !await exists(path.join(root, "blender.exe"))) continue;
             const repos = path.join(env.APPDATA, "Blender Foundation", "Blender", version, "extensions");
             const locations = [];
-            for (const repo of await directories(repos)) {
-                const addon = path.join(repos, repo, "eagle_material_bridge");
-                const manifest = await read(path.join(addon, "blender_manifest.toml"));
-                if (/^id\s*=\s*"eagle_material_bridge"/m.test(manifest) && await exists(path.join(addon, "__init__.py"))) {
-                    const v = /^version\s*=\s*"([^"]+)"/m.exec(manifest)?.[1];
-                    locations.push(addon + (v ? " · v" + v : ""));
-                }
+            const candidates = new Set((await directories(repos)).map(repo => path.join(repos,repo)));
+            // Include registered external repositories even when the GUI is closed.
+            try {
+                const list = await blenderCommand(root, ["repo-list"]);
+                for (const repo of parseRepositories(list.stdout)) candidates.add(repo.dir);
+            } catch { /* Older Blender versions may not expose the extensions CLI. */ }
+            for (const dir of candidates) {
+                const version = await installedBlenderVersion(dir);
+                if (version) locations.push({dir, version});
             }
             rows.push({name:app, root, locations, repository:path.join(repos,"user_default")});
         }
         return rows;
     }
-    async function installedAt(app, dir) {
-        if (!path.isAbsolute(dir)) return false;
-        try {
-            if (app.profiles) return receiverId.test(await read(path.join(dir,"EagleOctane","EagleOctane.pyp")));
-            const addon = path.join(dir,"eagle_material_bridge");
-            return /^id\s*=\s*"eagle_material_bridge"/m.test(await read(path.join(addon,"blender_manifest.toml"))) &&
-                await exists(path.join(addon,"__init__.py"));
-        } catch { return false; }
+    function blenderCommand(root, args) {
+        const exec = require("util").promisify(require("child_process").execFile);
+        return exec(path.join(root, "blender.exe"), ["--command", "extension", ...args],
+            {windowsHide:true, timeout:args[0] === "repo-list" ? 10000 : 120000});
+    }
+    function parseRepositories(output) {
+        let id;
+        const repos = [];
+        for (const line of output.split(/\r?\n/)) {
+            const header = /^(\w+):$/.exec(line.trimEnd());
+            if (header) id = header[1];
+            const entry = /^\s+directory: "(.*)"$/.exec(line.trimEnd());
+            if (id && entry && path.isAbsolute(entry[1])) repos.push({id,dir:entry[1]});
+        }
+        return repos;
+    }
+    async function installedBlenderVersion(dir) {
+        const addon = path.join(dir,"eagle_material_bridge");
+        const manifest = await read(path.join(addon,"blender_manifest.toml"));
+        if (!/^id\s*=\s*"eagle_material_bridge"/m.test(manifest) || !await exists(path.join(addon,"__init__.py"))) return "";
+        return /^version\s*=\s*"([^"]+)"/m.exec(manifest)?.[1] || "";
+    }
+    async function blenderBundle(bundle) {
+        const packages = (await fs.readdir(bundle)).filter(f=>/^eagle_material_bridge-\d+\.\d+\.\d+\.zip$/.test(f));
+        if (packages.length !== 1) throw new Error("随包 Blender 接收器缺失或重复");
+        const file = packages[0];
+        return {file:path.join(bundle,file), version:file.slice("eagle_material_bridge-".length,-4)};
+    }
+    async function installationStatus(app, dir, pluginRoot) {
+        if (!path.isAbsolute(dir)) return "missing";
+        const bundle = path.join(pluginRoot, "packages");
+        if (app.profiles) {
+            const source = await read(path.join(dir,"EagleOctane","EagleOctane.pyp"));
+            if (!receiverId.test(source)) return "missing";
+            const expected = await fs.readFile(path.join(bundle,"EagleOctane.pyp"),"utf8");
+            return source.replace(/\r\n/g,"\n") === expected.replace(/\r\n/g,"\n") ? "current" : "update";
+        }
+        const version = await installedBlenderVersion(dir);
+        if (!version) return "missing";
+        const expected = (await blenderBundle(bundle)).version;
+        if (version === expected) return "current";
+        return version.localeCompare(expected, "en", {numeric:true}) > 0 ? "newer" : "update";
     }
     async function install(app, pluginRoot, destination) {
         const bundle = path.join(pluginRoot, "packages");
         if (!app.profiles) {
-            const exec = require("util").promisify(require("child_process").execFile);
-            const command = args => exec(path.join(app.root, "blender.exe"), ["--command","extension", ...args],
-                {windowsHide:true, timeout:120000});
+            const command = args => blenderCommand(app.root,args);
             const dir = destination || app.repository;
             if (!path.isAbsolute(dir)) throw new Error("请输入完整扩展仓库目录");
+            if (await installationStatus(app,dir,pluginRoot) === "newer") throw new Error("已安装更高版本");
             const normalize = p => path.resolve(p).toLowerCase();
             const {stdout} = await command(["repo-list"]);
-            let id, repo;
-            for (const line of stdout.split(/\r?\n/)) {
-                const header = /^(\w+):$/.exec(line);
-                if (header) id = header[1];
-                const entry = /^\s+directory: "(.*)"$/.exec(line);
-                if (entry && normalize(entry[1]) === normalize(dir)) repo = id;
-            }
+            let repo = parseRepositories(stdout).find(r=>normalize(r.dir) === normalize(dir))?.id;
             if (!repo) {
                 repo = "surface_" + require("crypto").createHash("sha256").update(normalize(dir)).digest("hex").slice(0,12);
                 await command(["repo-add",repo,"--name","Surface Bridge","--directory",dir]);
             }
-            await command(["install-file","--repo",repo,"--enable",path.join(bundle,"eagle_material_bridge-0.1.1.zip")]);
+            await command(["install-file","--repo",repo,"--enable",(await blenderBundle(bundle)).file]);
             return;
         }
         if (!path.isAbsolute(destination) || !/^[^/\\]+[.]pyp$/i.test(path.basename(destination)) ||
@@ -102,6 +131,6 @@ const SurfaceReceivers = (() => {
             await fs.rename(temp, destination);
         } finally { await fs.rm(temp, {force:true}); }
     }
-    return {installations, installedAt, install};
+    return {installations, installationStatus, install};
 })();
 if (typeof module !== "undefined") module.exports = SurfaceReceivers;

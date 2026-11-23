@@ -1,6 +1,6 @@
 # Surface Bridge
 
-Windows 上的 Eagle 材质插件。当前开发版 0.5.2 可发送到 Cinema 4D 的 Octane、Redshift 或 Blender 的 Cycles、EEVEE。dist 中的 0.3.1 Windows 压缩包是旧版。
+Windows 上的 Eagle 材质插件。当前开发版 0.5.3 可发送到 Cinema 4D 的 Octane、Redshift 或 Blender 的 Cycles、EEVEE。dist 中的 0.3.1 Windows 压缩包是旧版。
 
 选中材质时点击插件即可发送。没有选择材质时打开设置，也可点右上角 **设置与接收端**。多个工程在线时，可以仅发送一次，或记住应用和版本。默认应用离线时会重新询问。设置页为每个版本显示可编辑的插件目录。勾选所需版本后，点击「安装所选版本」。本机安装列表检查标准程序目录和用户插件目录；找到插件文件后，打开相应宿主即可在在线工程列表中查看工程名和渲染器。工程状态每三秒刷新，重新检测会再次扫描磁盘。自定义安装目录可能只出现在在线列表。
 
@@ -19,7 +19,7 @@ Windows 上的 Eagle 材质插件。当前开发版 0.5.2 可发送到 Cinema 4D
 
 插件通过 Windows 辅助功能读取 Eagle 4.0 的蓝框卡片，用当前目录核对名称。首次使用会调用本机 .NET Framework 4.x 编译并缓存读取工具。Eagle 更新后如果无法读取网格，面板会让你手动选目录。
 
-遇到无规则文件名或同通道有多个候选时，界面会显示逐张映射表，可自行指定用途或跳过。面板跟随 Eagle 的主题，可以使用系统标题栏或底部「关闭」按钮关闭窗口。
+未知文件和目标接收器不支持的映射会自动跳过；多个可用贴图争用同一通道时才显示映射表。面板跟随 Eagle 的主题，可以使用系统标题栏或底部「关闭」按钮关闭窗口。
 
 - 支持中英文别名、缩写、前后缀、驼峰、大小写、分辨率和位深标记。例如 `Base Color / COL / 漫反射`、`NRM16 / 法线`、`Rough / RGH / 粗糙度`、`DISP / Height / 置换`。
 - 支持各向异性强度与旋转、涂层及涂层粗糙度、绒光及绒光粗糙度、金属度、高光、凹凸和不透明度。高度图使用 Octane 置换节点，强度可在 C4D 中调整。
@@ -33,3 +33,11 @@ Windows 上的 Eagle 材质插件。当前开发版 0.5.2 可发送到 Cinema 4D
 - C4D 可从偏好设置打开当前版本的配置文件夹，把 `c4d/EagleOctane` 整个目录放入其中的 `plugins` 文件夹，然后启动或重启 C4D。
 
 两端通过当前 Windows 用户的 `%LOCALAPPDATA%\EagleMaterialBridgeV2` 交换贴图路径和导入结果。多个兼容工程在线时，发送前可以选择目标。
+
+## 后续更新和导出
+
+以本仓库的 `eagle` 开发项目作为导出源。发布前运行 `node --test tests/*.test.js` 和 `python tools/check_package.py`（Python 3.11+）。校验会发现遗留文件、安装包版本与源码不一致以及缺失的入口资源。修改 C4D 接收器时同步其随包副本；修改 Blender 接收器时提升扩展版本，用 Blender 构建命令替换随包 ZIP。Eagle 每次发布保留 UUID，提升 manifest 版本，记录这次验证的宿主和渲染器。在干净用户环境中安装导出的 .eagleplugin，再验证一次旧版覆盖升级。
+
+Eagle 插件本体走官方商店更新。首发通过后，在插件中心打开头像 → 个人主页 → Surface Bridge → 编辑 → 上传新版本，提交同一插件的新 .eagleplugin、对应更新日志并等待审核。接收器继续随包分发。用户升级 Eagle 插件后，在设置页勾选标记为「可更新」的宿主并安装，保存工程后重启该宿主。运行中已经加载的旧接收器仍按其已知能力处理请求。GitHub 如需发布，仅镜像同一安装包。[Eagle 官方更新说明](https://developer.eagle.cool/plugin-api/zh-cn/distribution/update)
+
+审核备注应说明 Blender ZIP 是本项目生成的本地扩展，供用户勾选安装时交给 Blender CLI；C4D 接收器是随包 Python 源码；Windows 网格读取工具由随包 C# 源码在本机首次使用时编译，用于读取用户选中的文件夹卡片。[Eagle 安装包内容标准](https://developer.eagle.cool/plugin-api/zh-cn/plugin-review/criteria/package-contents)

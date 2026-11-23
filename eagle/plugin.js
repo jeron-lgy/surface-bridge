@@ -65,8 +65,12 @@ function fileRow(item) {
     name.append(text); row.append(name);
     return row;
 }
+let reviewTarget = null;
+function targetPlan(target) {
+    return TextureMaps.build(rows, (role, op) => EagleOctane.accepts(target.session, role, op));
+}
 function review() {
-    const plan = TextureMaps.build(rows);
+    const plan = targetPlan(reviewTarget);
     display("review", "确认贴图映射", plan.conflicts.length
         ? "以下通道有多个候选，请各保留一张：" + plan.conflicts.join("、")
         : "请选择待识别文件的用途，或保留「跳过」。");
@@ -124,12 +128,19 @@ async function send(explicitTarget = null) {
         return;
     }
     pendingMaterial = false;
-    const {maps,options,conflicts,unused} = TextureMaps.build(rows);
-    if (conflicts.length || !Object.keys(maps).length) {review(); return;}
     busy = true;
     display("loading", "正在创建材质…");
     try {
-        const result = await EagleOctane.send(current().name, maps, options, chooseTarget, localStorage.getItem(preferenceKey) || "", explicitTarget);
+        const target = await EagleOctane.selectTarget(chooseTarget, localStorage.getItem(preferenceKey) || "", explicitTarget || reviewTarget);
+        const {maps,options,conflicts,unused} = targetPlan(target);
+        if (conflicts.length) {
+            reviewTarget = target;
+            busy = false;
+            review();
+            return;
+        }
+        reviewTarget = null;
+        const result = await EagleOctane.send(current().name, maps, options, null, "", target);
         busy = false;
         const skipped = rows.filter(r=>!r.role || unused.has(r)).map(r=>
             r.item.name + " · " + (unused.get(r) || (r.preview?"预览图":r.reason || "手动跳过")));
@@ -153,6 +164,7 @@ async function send(explicitTarget = null) {
         showSkipped(skipped);
     } catch (error) {
         busy = false;
+        reviewTarget = null;
         display("error", "导入未完成", error.message || String(error));
         el("submit").hidden = false;
         el("submit").disabled = false;
@@ -166,6 +178,7 @@ el("submit").onclick = () => { if (!busy) void send(); };
 
 async function openFolder(folder, push = true, implicit = false) {
     if (busy) return;
+    reviewTarget = null;
     if (push) folders.push(folder);
     busy = true;
     rows = [];
@@ -182,8 +195,7 @@ async function openFolder(folder, push = true, implicit = false) {
         } else if (folder.children?.length && !Object.keys(plan.maps).length) {
             display("choose", "选择要导入的材质", "当前文件夹包含 " + folder.children.length + " 个子文件夹。");
             offerChildren();
-        } else if (plan.conflicts.length) {
-            review();
+
         } else if (Object.keys(plan.maps).length) {
             await send();
         } else {
@@ -264,6 +276,7 @@ async function runImport() {
     try {
         display("loading", "正在读取 Eagle 选择…");
         pendingMaterial = false;
+        reviewTarget = null;
         folders = []; rows = [];
         const names = await EagleGrid.read(pluginPath || eagle.plugin?.path);
         if (!names?.length) {
@@ -330,28 +343,30 @@ function installRow(app, online) {
     const caption = document.createElement("label");
     caption.textContent = app.profiles ? "插件目录" : "扩展仓库目录";
     const detected = app.profiles ? app.locations.map(f=>path.dirname(path.dirname(f)))
-        .concat(app.profiles.map(p=>path.join(p,"plugins"))) : [app.repository];
+        .concat(app.profiles.map(p=>path.join(p,"plugins"))) : [...app.locations.map(location=>location.dir), app.repository];
     const choices = [...new Set(detected)];
-    const liveDirs = [...new Set(online.filter(t => t.session.host === app.name && t.session.receiverPath)
+    const liveDirs = [...new Set(online.filter(t => EagleOctane.application(t.session) === app.name && t.session.receiverPath)
         .map(t => path.dirname(path.dirname(t.session.receiverPath))))];
     const standard = app.profiles?.filter(p => /_[0-9a-f]{8}$/i.test(p)) || [];
-    let suggested = choices[0] || "";
+    let suggested = !app.profiles && app.locations.length > 1 ? "" : choices[0] || "";
     if (app.profiles?.length > 1) {
         suggested = standard.length === 1 ? path.join(standard[0], "plugins") : "";
     }
     if (liveDirs.length === 1) suggested = liveDirs[0];
     field.value = previous?.field.value ?? localStorage.getItem(key) ?? suggested;
-    field.placeholder = choices.length > 1 ? "多个候选目录，请按 C4D 的偏好目录选择" : "输入完整目录路径";
+    field.placeholder = choices.length > 1 ? "检测到多个目录，请选择目标位置" : "输入完整目录路径";
     const list = document.createElement("datalist");
     list.id = "locations-" + app.name.replace(/[^a-z0-9]/gi,"");
     choices.forEach(dir => list.append(new Option(dir,dir)));
     field.setAttribute("list",list.id);
     const status = async () => {
         const dir = field.value.trim();
-        const present = await SurfaceReceivers.installedAt(app, dir);
+        let result;
+        try { result = await SurfaceReceivers.installationStatus(app, dir, pluginPath || eagle.plugin.path); }
+        catch { result = "error"; }
         if (dir !== field.value.trim()) return;
-        state.classList.toggle("status-positive", present);
-        state.textContent = present ? "此目录已安装" : "此目录未检测到插件";
+        state.classList.toggle("status-positive", result === "current");
+        state.textContent = {current:"已安装随包版本",update:"可更新",missing:"此目录未检测到插件",newer:"已安装更高版本",error:"目录或随包文件读取失败"}[result];
     };
     field.oninput = () => { localStorage.setItem(key,field.value); void status(); };
     caption.append(field);
@@ -378,7 +393,7 @@ el("batch").onclick = async () => {
                 if (!path.isAbsolute(dir)) throw new Error("请填写完整插件目录");
                 const dest = app.profiles ? path.join(dir,"EagleOctane","EagleOctane.pyp") : dir;
                 await SurfaceReceivers.install(app,pluginPath || eagle.plugin.path,dest);
-                if (!await SurfaceReceivers.installedAt(app,dir)) throw new Error("未在目标目录找到接收插件");
+                if (await SurfaceReceivers.installationStatus(app,dir,pluginPath || eagle.plugin.path) !== "current") throw new Error("未在目标目录找到接收插件");
                 check.checked = false;
                 report.push(app.name + "：已安装");
             } catch (error) { report.push(app.name + "：" + error.message); }
@@ -393,7 +408,7 @@ el("batch").onclick = async () => {
     }
 };
 async function refreshReceivers(scanDisk) {
-    const id = ++scanId;
+    const id = scanDisk ? ++scanId : scanId;
     const [live, disk] = await Promise.allSettled([
         EagleOctane.discover(), scanDisk ? SurfaceReceivers.installations() : null
     ]);

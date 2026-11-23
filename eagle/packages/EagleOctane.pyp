@@ -228,8 +228,15 @@ class EagleReceiver(c4d.plugins.MessageData):
             self.doc_key = uuid.uuid4().hex
             self.next_heartbeat = 0
         if time.monotonic() >= self.next_heartbeat:
+            engine = effective_engine(doc) if doc else None
+            capabilities = {}
+            if engine == 1036219:
+                capabilities = {role: [""] for role in RS_PORTS}
+                capabilities["normal"].append("flipY")
+            elif engine == 1029525:
+                capabilities = {role: ["", "R", "G", "B", "invert", "flipY"] for role in (*SLOTS, "ao")}
             write_json(self.directory / "session.json", {
-                "version": 2, "engine": effective_engine(doc) if doc else None, "mappingVersion": 2, "doc": self.doc_key, "project": doc.GetDocumentName() if doc else "",
+                "version": 2, "engine": engine, "capabilities": capabilities, "mappingVersion": 2, "doc": self.doc_key, "project": doc.GetDocumentName() if doc else "",
                 "host": "Cinema 4D " + str(c4d.GetC4DVersion() // 1000),
                 "receiverPath": __file__, "pid": os.getpid(), "updated": time.time(),
             })

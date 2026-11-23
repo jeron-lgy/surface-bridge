@@ -83,21 +83,31 @@ const TextureMaps = (() => {
         return items.filter(item=>!item.isDeleted).map(item=>({item,...classify(folder,item)}));
     }
 
-    function build(rows) {
+    function build(rows, accepts = () => true) {
+        const unused = new Map();
+        const operation = role => role === "normalDX" ? "flipY" :
+            ["gloss","transparency"].includes(role) ? "invert" : "";
+        rows = rows.filter(row => {
+            if (!row.role) return false;
+            const supported = packed[row.role] ? packed[row.role].some((slot,i) => slot && accepts(slot,"RGB"[i])) :
+                accepts(target[row.role] || row.role, operation(row.role));
+            if (!supported) unused.set(row, "当前接收端不支持此映射");
+            return supported;
+        });
         const maps = {}, options = {}, conflicts = new Set();
         function add(slot, row, op) {
+            if (!accepts(slot, op)) return;
             if (maps[slot]) { conflicts.add(definitions[slot][0]); return; }
             maps[slot] = row.item.filePath;
             if (op) options[slot] = op;
         }
         // Direct sources win over transformed alternatives, then packed sources.
         const roles = new Set(rows.map(row=>row.role));
-        const unused = new Map();
         for (const row of rows.filter(row=>row.role && !packed[row.role])) {
             const slot = target[row.role] || row.role;
             if (slot !== row.role && roles.has(slot)) { unused.set(row,"已优先采用直接通道"); continue; }
             if (slot === "ao" && !roles.has("albedo")) {unused.set(row,"缺少可与 AO 相乘的基础色"); continue;}
-            add(slot, row, row.role === "normalDX" ? "flipY" : ["gloss","transparency"].includes(row.role) ? "invert" : "");
+            add(slot, row, operation(row.role));
         }
         const direct = new Set(Object.keys(maps));
         for (const row of rows.filter(row=>packed[row.role])) {
