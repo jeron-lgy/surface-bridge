@@ -26,10 +26,11 @@ function display(state, status, message = "") {
 function renderFolders() {
     const query = el("filter").value.trim().toLowerCase();
     const matches = offeredFolders.filter(f => f.name.toLowerCase().includes(query));
-    const buttons = matches.map(folder => {
+    const visible = offeredFolders[0]?.displayPath ? matches.slice(0, 100) : matches;
+    const buttons = visible.map(folder => {
         const button = document.createElement("button");
         button.className = "folder";
-        button.textContent = folder.name;
+        button.textContent = folder.displayPath || folder.name;
         button.onclick = () => openFolder(folder);
         return button;
     });
@@ -144,13 +145,67 @@ async function openFolder(folder, push = true) {
 el("back").onclick = () => { if (!busy) {folders.pop(); void openFolder(current(),false);} };
 el("use-parent").onclick = () => { if (!busy) void openFolder(current(), false); };
 let receivedRun = false;
+async function readSelection() {
+    let timer;
+    try {
+        return await Promise.race([
+            eagle.folder.getSelected(),
+            new Promise((_, reject) => {
+                timer = setTimeout(() => reject(new Error("Eagle 未返回选中目录")), 5000);
+            })
+        ]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+function libraryFolders() {
+    return new Promise((resolve, reject) => {
+        const request = require("http").get("http://127.0.0.1:41595/api/folder/list", response => {
+            let body = "";
+            response.setEncoding("utf8");
+            response.on("data", chunk => { body += chunk; });
+            response.on("error", reject);
+            response.on("end", () => {
+                try {
+                    const result = JSON.parse(body);
+                    if (result.status !== "success" || !Array.isArray(result.data))
+                        throw new Error("无法读取 Eagle 素材库目录");
+                    resolve(result.data);
+                } catch (error) { reject(error); }
+            });
+        });
+        request.setTimeout(6000, () => request.destroy(new Error("读取素材库目录超时")));
+        request.on("error", reject);
+    });
+}
+
+async function chooseFolderManually() {
+    display("loading", "正在读取素材库目录…");
+    const roots = await libraryFolders();
+    const choices = [];
+    function visit(folder, parentPath) {
+        const label = parentPath ? parentPath + " / " + folder.name : folder.name;
+        choices.push({ ...folder, displayPath: label });
+        for (const child of folder.children || []) visit(child, label);
+    }
+    for (const root of roots) visit(root, "");
+    folders = [];
+    rows = [];
+    display("choose", "请选择要发送的文件夹", "Eagle 未返回当前选择。可输入 A027 或文件夹名称，再点击对应目录。");
+    if (choices.length) offerChildren(choices);
+    else display("error", "素材库中没有可选文件夹");
+}
+
 async function runImport() {
     receivedRun = true;
     if (busy) return;
     busy = true;
     try {
         display("loading", "正在读取 Eagle 选择…");
-        const selected = await eagle.folder.getSelected();
+        let selected;
+        try { selected = await readSelection(); }
+        catch { await chooseFolderManually(); return; }
         folders = []; rows = [];
         if (selected.length !== 1) {display("error","请选择一个材质文件夹","打开素材目录，单击网格中的文件夹，再点击绿色方块。");return;}
         const parent = selected[0];
@@ -158,7 +213,9 @@ async function runImport() {
         if (parent.children?.length) {
             display("loading", "正在读取网格选择…");
             const choice = EagleGrid.resolve(parent, await EagleGrid.read(pluginPath || eagle.plugin?.path));
-            const active = await eagle.folder.getSelected();
+            let active;
+            try { active = await readSelection(); }
+            catch { await chooseFolderManually(); return; }
             if (active.length !== 1 || active[0].id !== parent.id) {
                 display("error", "当前目录已切换", "请在目标目录中重新点击绿色方块。");
                 return;
