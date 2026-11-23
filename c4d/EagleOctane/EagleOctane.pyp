@@ -11,8 +11,8 @@ import uuid
 import c4d
 
 
-# Private development ID. Obtain a Maxon-issued ID for public distribution.
-PLUGIN_ID = 105987631
+# Maxon Plugin Cafe: SurfaceBridge-Cinema4DReceiver.
+PLUGIN_ID = 1074746
 OCTANE_MATERIAL = 1029501
 IMAGE_TEXTURE = 1029508
 BASE = Path(os.environ["LOCALAPPDATA"]) / "EagleMaterialBridgeV2"

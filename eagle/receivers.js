@@ -2,6 +2,8 @@ const SurfaceReceivers = (() => {
     const fs = require("fs").promises;
     const path = require("path");
 
+    const receiverId = /^PLUGIN_ID\s*=\s*(?:1074746|105987631)\b/m;
+
     async function directories(root) {
         try {
             const entries = await fs.readdir(root, {withFileTypes:true});
@@ -31,7 +33,7 @@ const SurfaceReceivers = (() => {
             const locations = [];
             for (const base of roots) {
                 const file = path.join(base, "plugins", "EagleOctane", "EagleOctane.pyp");
-                if (/^PLUGIN_ID\s*=\s*105987631\b/m.test(await read(file))) locations.push(file);
+                if (receiverId.test(await read(file))) locations.push(file);
             }
             rows.push({name:app.replace(/^Maxon /, ""), root, locations, profiles:roots.slice(1)});
         }
@@ -57,7 +59,7 @@ const SurfaceReceivers = (() => {
     async function installedAt(app, dir) {
         if (!path.isAbsolute(dir)) return false;
         try {
-            if (app.profiles) return /^PLUGIN_ID\s*=\s*105987631\b/m.test(await read(path.join(dir,"EagleOctane","EagleOctane.pyp")));
+            if (app.profiles) return receiverId.test(await read(path.join(dir,"EagleOctane","EagleOctane.pyp")));
             const addon = path.join(dir,"eagle_material_bridge");
             return /^id\s*=\s*"eagle_material_bridge"/m.test(await read(path.join(addon,"blender_manifest.toml"))) &&
                 await exists(path.join(addon,"__init__.py"));
@@ -92,7 +94,7 @@ const SurfaceReceivers = (() => {
         const dir = path.dirname(destination);
         await fs.mkdir(dir, {recursive:true});
         const previous = await read(destination);
-        if (previous && !/^PLUGIN_ID\s*=\s*105987631\b/m.test(previous))
+        if (previous && !receiverId.test(previous))
             throw new Error("此位置已存在不同的插件");
         const temp = destination + "." + require("crypto").randomUUID() + ".tmp";
         try {
