@@ -8,7 +8,7 @@ const EagleOctane = (() => {
     }
 
     async function send(name, maps, options = {}) {
-        const base = path.join(process.env.LOCALAPPDATA, "EagleOctaneBridge");
+        const base = path.join(process.env.LOCALAPPDATA, "EagleMaterialBridgeV2");
         const sessions = [];
         let entries = [];
         try { entries = await fs.readdir(base); }
@@ -18,7 +18,7 @@ const EagleOctane = (() => {
             let session;
             try { session = await readJson(path.join(directory, "session.json")); }
             catch (e) { if (e.code === "ENOENT") continue; throw e; }
-            if (session.version === 1 && Date.now() / 1000 - session.updated < 12) {
+            if (session.version === 2 && Date.now() / 1000 - session.updated < 12) {
                 sessions.push({ directory, session });
             }
         }
@@ -27,7 +27,7 @@ const EagleOctane = (() => {
         const { directory, session } = sessions[0];
         if (session.mappingVersion !== 2) throw new Error("请在 C4D 重载新版 Eagle 接收插件，或重新启动 C4D。");
         const prefix = path.join(directory, randomUUID());
-        const payload = { name, maps, options, doc: session.doc, expires: Date.now() / 1000 + 25 };
+        const payload = { name, maps, options, doc: session.doc, engine: session.engine, expires: Date.now() / 1000 + 25 };
         await fs.writeFile(prefix + ".pending", JSON.stringify(payload), { flag: "wx" });
         await fs.rename(prefix + ".pending", prefix + ".request");
         const end = Date.now() + 120000;

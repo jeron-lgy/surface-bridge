@@ -1,4 +1,4 @@
-"""Local Eagle texture-set importer for Cinema 4D 2027 / Octane."""
+"""Local Eagle texture-set importer for Cinema 4D 2027 / Octane and Redshift."""
 import json
 import os
 from pathlib import Path
@@ -15,7 +15,7 @@ import c4d
 PLUGIN_ID = 105987631
 OCTANE_MATERIAL = 1029501
 IMAGE_TEXTURE = 1029508
-BASE = Path(os.environ["LOCALAPPDATA"]) / "EagleOctaneBridge"
+BASE = Path(os.environ["LOCALAPPDATA"]) / "EagleMaterialBridgeV2"
 SLOTS = {
     "albedo": "OCT_MATERIAL_DIFFUSE_LINK",
     "roughness": "OCT_MATERIAL_ROUGHNESS_LINK",
@@ -81,6 +81,55 @@ def texture_node(mat, role, reference, operation):
     return shader
 
 
+RS_PORTS = {
+    "albedo": "base_color", "roughness": "refl_roughness", "metallic": "metalness",
+    "anisotropy": "refl_aniso", "rotation": "refl_aniso_rotation", "normal": "bump_input",
+}
+
+
+def effective_engine(doc):
+    takes = doc.GetTakeData()
+    settings = takes.GetCurrentTake().GetEffectiveRenderData(takes)[0] if takes else None
+    return (settings or doc.GetActiveRenderData())[c4d.RDATA_RENDERENGINE]
+
+
+def redshift_material(references, options):
+    import maxon
+    core = "com.redshift3d.redshift4c4d.nodes.core."
+    space = maxon.Id("com.redshift3d.redshift4c4d.class.nodespace")
+    mat = c4d.BaseMaterial(c4d.Mmaterial)
+    nm = mat.GetNodeMaterialReference()
+    nm.CreateDefaultGraph(space)
+    graph = nm.GetGraph(space)
+    surface = maxon.GraphModelHelper.FindNodesByAssetId(graph, maxon.Id(core + "standardmaterial"), True)[0]
+
+    def port(node, key, output=False):
+        group = node.GetOutputs() if output else node.GetInputs()
+        return group.FindChild(core + key)
+
+    with graph.BeginTransaction() as transaction:
+        for role, reference in references.items():
+            operation = options.get(role)
+            if role not in RS_PORTS or (operation and (role, operation) != ("normal", "flipY")):
+                raise ValueError(f"Redshift 尚未支持 {role} {operation or ''}")
+            image = graph.AddChild("", maxon.Id(core + "texturesampler"), maxon.DataDictionary())
+            image.SetValue(maxon.NODE.BASE.NAME, role)
+            tex = port(image, "texturesampler.tex0")
+            tex.FindChild("path").SetPortValue(maxon.Url(str(reference)))
+            color_space = ("sRGB" if reference.suffix.lower() != ".exr" else "Auto") if role == "albedo" else "Raw"
+            tex.FindChild("colorspace").SetPortValue(color_space)
+            signal = port(image, "texturesampler.outcolor", True)
+            if role == "normal":
+                bump = graph.AddChild("", maxon.Id(core + "bumpmap"), maxon.DataDictionary())
+                port(bump, "bumpmap.inputtype").SetPortValue(1)
+                port(bump, "bumpmap.flipy").SetPortValue(operation == "flipY")
+                signal.Connect(port(bump, "bumpmap.input"))
+                signal = port(bump, "bumpmap.out", True)
+            signal.Connect(port(surface, "standardmaterial." + RS_PORTS[role]))
+        transaction.Commit()
+    return mat
+
+
 def import_material(doc, request):
     name = request["name"]
     maps = request["maps"]
@@ -95,12 +144,10 @@ def import_material(doc, request):
             raise ValueError("找不到贴图：" + str(path))
         sources[role] = path
 
-    mat = c4d.BaseMaterial(OCTANE_MATERIAL)
-    if mat is None:
-        raise RuntimeError("当前 C4D 未加载 Octane 材质插件")
-    mat.SetName(name)
-    mat[c4d.OCT_MATERIAL_TYPE] = c4d.OCT_MAT_TYPE_UNIVERSAL
-    mat[c4d.OCT_MAT_SPECULAR_MAP_FLOAT] = 0.0
+    engine = effective_engine(doc)
+    if engine not in (c4d.VPrsrenderer, 1029525):
+        raise ValueError(f"暂不支持当前渲染器 {engine}")
+    mat = None
     project = doc.GetDocumentPath()
     bundle = None
     try:
@@ -120,17 +167,28 @@ def import_material(doc, request):
                 shutil.copy2(path, dest)
                 reference = dest.relative_to(project)
             references[path] = reference
-            nodes[role] = texture_node(mat, role, reference, request.get("options", {}).get(role))
-        if "ao" in nodes:
-            blend = make_shader(mat, 1029516, "Albedo × AO")
-            blend[c4d.MULTIPLY_TEXTURE1] = nodes["albedo"]
-            blend[c4d.MULTIPLY_TEXTURE2] = nodes.pop("ao")
-            nodes["albedo"] = blend
-        for role, shader in nodes.items():
-            slot = getattr(c4d, SLOTS[role])
-            mat[slot] = shader
-            if mat[slot] != shader:
-                raise RuntimeError("Octane 未接受贴图连接：" + role)
+        if engine == c4d.VPrsrenderer:
+            mat = redshift_material({role: references[path] for role, path in sources.items()}, request.get("options", {}))
+        else:
+            mat = c4d.BaseMaterial(OCTANE_MATERIAL)
+            if mat is None:
+                raise RuntimeError("当前 C4D 未加载 Octane 材质插件")
+            mat[c4d.OCT_MATERIAL_TYPE] = c4d.OCT_MAT_TYPE_UNIVERSAL
+            mat[c4d.OCT_MAT_SPECULAR_MAP_FLOAT] = 0.0
+            for role, path in sources.items():
+                reference = references[path]
+                nodes[role] = texture_node(mat, role, reference, request.get("options", {}).get(role))
+            if "ao" in nodes:
+                blend = make_shader(mat, 1029516, "Albedo × AO")
+                blend[c4d.MULTIPLY_TEXTURE1] = nodes["albedo"]
+                blend[c4d.MULTIPLY_TEXTURE2] = nodes.pop("ao")
+                nodes["albedo"] = blend
+            for role, shader in nodes.items():
+                slot = getattr(c4d, SLOTS[role])
+                mat[slot] = shader
+                if mat[slot] != shader:
+                    raise RuntimeError("Octane 未接受贴图连接：" + role)
+        mat.SetName(name)
         mat.Message(c4d.MSG_UPDATE)
         c4d.StopAllThreads()
         doc.StartUndo()
@@ -140,7 +198,7 @@ def import_material(doc, request):
         finally:
             doc.EndUndo()
     except Exception:
-        if mat.GetDocument() is None and bundle is not None:
+        if bundle is not None and (mat is None or mat.GetDocument() is None):
             shutil.rmtree(bundle)
         raise
     c4d.EventAdd()
@@ -171,7 +229,7 @@ class EagleReceiver(c4d.plugins.MessageData):
             self.next_heartbeat = 0
         if time.monotonic() >= self.next_heartbeat:
             write_json(self.directory / "session.json", {
-                "version": 1, "mappingVersion": 2, "doc": self.doc_key, "project": doc.GetDocumentName() if doc else "",
+                "version": 2, "engine": effective_engine(doc) if doc else None, "mappingVersion": 2, "doc": self.doc_key, "project": doc.GetDocumentName() if doc else "",
                 "pid": os.getpid(), "updated": time.time(),
             })
             self.next_heartbeat = time.monotonic() + 3
@@ -185,8 +243,8 @@ class EagleReceiver(c4d.plugins.MessageData):
                 request = json.loads(working.read_text(encoding="utf-8"))
                 if request["expires"] < time.time() or not doc or request["doc"] != self.doc_key:
                     raise ValueError("目标工程已切换或请求已过期，请在 Eagle 重新发送")
-                if not c4d.plugins.FindPlugin(OCTANE_MATERIAL, c4d.PLUGINTYPE_MATERIAL):
-                    raise RuntimeError("当前 C4D 未加载 Octane")
+                if request.get("engine") != effective_engine(doc):
+                    raise RuntimeError("工程渲染器已切换，请重新发送")
                 result = {"ok": True, **import_material(doc, request)}
             except Exception as error:
                 result = {"ok": False, "error": str(error)}
@@ -197,5 +255,5 @@ class EagleReceiver(c4d.plugins.MessageData):
 
 
 if __name__ == "__main__":
-    c4d.plugins.RegisterMessagePlugin(id=PLUGIN_ID, str="Eagle → Octane",
+    c4d.plugins.RegisterMessagePlugin(id=PLUGIN_ID, str="Eagle Material Bridge",
                                       info=0, dat=EagleReceiver())
