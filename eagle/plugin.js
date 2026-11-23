@@ -296,12 +296,13 @@ eagle.onPluginRun(runImport);
 
 const receiverDialog = el("receivers");
 let receiverTimer, scanId = 0;
-function receiverRow(title, detail) {
+function receiverRow(title, detail, ready) {
     const row = document.createElement("article");
     const heading = document.createElement("strong");
     const text = document.createElement("small");
     heading.textContent = title;
     text.textContent = detail;
+    text.classList.toggle("status-positive", ready);
     row.append(heading, text);
     return row;
 }
@@ -348,7 +349,9 @@ function installRow(app, online) {
     const status = async () => {
         const dir = field.value.trim();
         const present = await SurfaceReceivers.installedAt(app, dir);
-        if (dir === field.value.trim()) state.textContent = present ? "此目录已安装" : "此目录未检测到插件";
+        if (dir !== field.value.trim()) return;
+        state.classList.toggle("status-positive", present);
+        state.textContent = present ? "此目录已安装" : "此目录未检测到插件";
     };
     field.oninput = () => { localStorage.setItem(key,field.value); void status(); };
     caption.append(field);
@@ -397,7 +400,8 @@ async function refreshReceivers(scanDisk) {
     if (id !== scanId || !receiverDialog.open) return;
     if (live.status === "fulfilled") {
         const rows = live.value.map(({session, directory}) => {
-            const row = receiverRow(EagleOctane.label(session), EagleOctane.issue(session) || "在线 · 可发送");
+            const issue = EagleOctane.issue(session);
+            const row = receiverRow(EagleOctane.label(session), issue || "在线 · 可发送", !issue);
             if (pendingMaterial && !EagleOctane.issue(session)) {
                 const button = document.createElement("button");
                 button.textContent = "发送到此工程";

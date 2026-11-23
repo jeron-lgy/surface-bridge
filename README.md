@@ -1,6 +1,6 @@
 # Surface Bridge
 
-Windows 上的 Eagle 材质插件。当前开发版 0.5.1 可发送到 Cinema 4D 的 Octane、Redshift 或 Blender 的 Cycles、EEVEE。dist 中的 0.3.1 Windows 压缩包是旧版。
+Windows 上的 Eagle 材质插件。当前开发版 0.5.2 可发送到 Cinema 4D 的 Octane、Redshift 或 Blender 的 Cycles、EEVEE。dist 中的 0.3.1 Windows 压缩包是旧版。
 
 选中材质时点击插件即可发送。没有选择材质时打开设置，也可点右上角 **设置与接收端**。多个工程在线时，可以仅发送一次，或记住应用和版本。默认应用离线时会重新询问。设置页为每个版本显示可编辑的插件目录。勾选所需版本后，点击「安装所选版本」。本机安装列表检查标准程序目录和用户插件目录；找到插件文件后，打开相应宿主即可在在线工程列表中查看工程名和渲染器。工程状态每三秒刷新，重新检测会再次扫描磁盘。自定义安装目录可能只出现在在线列表。
 
