@@ -382,3 +382,40 @@ test("unsupported maps get a visible warning and an empty folder reports its act
     assert.equal(empty.controls.status.textContent,"文件夹为空");
     assert.equal(empty.calls.length,0);
 });
+
+test("saved C4D preview recovery needs confirmation and refreshes the project",async()=>{
+    const {context,controls}=panel({});
+    const trial={object:"Cube",material:"[SB Preview] Sand",trialId:"trial:test"};
+    const changes=[];
+    context.EagleOctane.discover=async()=>[{directory:"d",session:{
+        version:2,mappingVersion:2,resourceVersion:1,engine:1029525,originalPathsOnly:true}}];
+    context.EagleOctane.resources=async(_,op)=>{
+        if (op) {changes.push(op);return {changed:1};}
+        return {root:"folder",materials:[],savedTrials:changes.length?[]:[trial]};
+    };
+    await controls.manage.onclick();
+    await controls.live.children[0].children.at(-1).click();
+    const card=controls["resource-list"].children[0];
+    const action=card.children.at(-1);
+    action.click();
+    assert.equal(changes.length,0);
+    await action.click();
+    assert.equal(changes[0].recover,trial);
+    assert.equal(controls["resource-list"].children.length,0);
+    assert.match(controls["resource-info"].textContent,/已移除/);
+});
+
+test("receipt panel requires acknowledgement and does not resend",async()=>{
+    const {context,controls,calls}=panel({});
+    let confirmed=false;
+    context.EagleOctane.receipts=async()=>confirmed?[]:[{name:"Wood",id:"12345678",time:Date.now(),
+        destination:"C4D",state:"done",result:{ok:true,name:"Wood",applied:"Cube"}}];
+    context.EagleOctane.acknowledge=async()=>{confirmed=true;};
+    await controls.manage.onclick();
+    assert.equal(controls["receipt-panel"].hidden,false);
+    const card=controls["receipt-list"].children[0];
+    assert.match(card.children[1].textContent,/Cube/);
+    await card.children.at(-1).click();
+    assert.equal(controls["receipt-panel"].hidden,true);
+    assert.equal(calls.length,0);
+});

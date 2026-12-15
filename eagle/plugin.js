@@ -267,6 +267,7 @@ async function send(explicitTarget = null, action = "", expected = "", preview =
         }
         const missing = Object.keys(TextureMaps.build(rows).maps).filter(slot => !result.channels.includes(slot));
         const notices = [];
+        if (result.localSkipped) notices.push(t("linked.localSkipped"));
         if (!source) notices.push(t(target.session.tracking === 1 ? "linked.noId" : "linked.old"));
         if (apply && !result.applied) notices.push(t(Object.hasOwn(target.session, "selection") ? "upgrade.noApply" : "upgrade.old"));
         if (missing.length) notices.push(t("upgrade.missing", {roles:missing.map(slot => labels[slot][0]).join(" / ")}));
@@ -298,7 +299,10 @@ async function send(explicitTarget = null, action = "", expected = "", preview =
         display("error", t("plugin.importIncomplete"), error.message || String(error));
         el("submit").hidden = false;
         el("submit").disabled = false;
-        if (error.code === "NO_TARGET") {
+        if (error.code === "RECEIPT_PENDING") {
+            el("submit").hidden = true;
+            await openSettings();
+        } else if (error.code === "NO_TARGET") {
             pendingMaterial = true;
             await openSettings();
         }
@@ -361,6 +365,7 @@ function renderTrial(message = "") {
     el("manage").disabled = true;
     const warnings = [];
     if (message) warnings.push(message);
+    if (typeof target.session.engine === "number") warnings.push(t("preview.beforeSave"));
     if (!original && entry.plan.missing.length)
         warnings.push(t("upgrade.missing", {roles:entry.plan.missing.map(role=>labels[role][0]).join(" / ")}));
     if (!original && entry.plan.maps.displacement && typeof target.session.engine === "string")
@@ -457,9 +462,10 @@ async function moveTrial(step, index = trial.index, replacement = null) {
     } catch (error) {
         if (trial?.lease !== lease) return;
         busy = false;
-        if (step === "begin" || step === "cancel" || ["preview.expired","preview.changed","preview.inUse"].includes(error.code)) {
+        if (step === "begin" || step === "cancel" || ["RECEIPT_PENDING","preview.keepFailed","preview.expired","preview.changed","preview.inUse"].includes(error.code)) {
             releaseTrial();
             display("error", t("preview.stopped"), error.message);
+            if (error.code === "RECEIPT_PENDING") await openSettings();
         } else renderTrial(error.message);
     }
 }
@@ -814,6 +820,7 @@ function planRow(item) {
     const notes = [];
     if (version && active) notes.push(previous ? previous + " → " + version : version);
     if (status === "update") notes.push(t(app.profiles ? "receivers.overwriteFile" : "receivers.overwriteFolder"));
+    if (item.resources?.length) notes.push(t("receivers.tagFiles",{n:item.resources.length}));
     if (repo) notes.push(t(repo.register ? "receivers.registerAndEnable" : "receivers.enable"));
     if (notes.length) {
         const detail = document.createElement("p");
@@ -858,9 +865,9 @@ el("batch").onclick = async () => {
         const actionable = items.filter(item => ["missing","update"].includes(item.status));
         const path = require("path");
         for (const item of actionable) {
-            const dest = item.target.toLowerCase() + path.sep;
-            if (actionable.some(other => other !== item && (dest.startsWith(other.target.toLowerCase() + path.sep) ||
-                (other.target.toLowerCase() + path.sep).startsWith(dest)))) {
+            const dest = (item.tree || item.target).toLowerCase() + path.sep;
+            if (actionable.some(other => other !== item && (dest.startsWith((other.tree || other.target).toLowerCase() + path.sep) ||
+                ((other.tree || other.target).toLowerCase() + path.sep).startsWith(dest)))) {
                 item.status = "error";
                 item.error = t("receivers.overlappingTargets");
             }
@@ -975,6 +982,10 @@ async function resourceTask(work) {
         resourceList.replaceChildren();
         resourceSummary.textContent = error.message;
         resourceInfo.textContent = t("resources.retry");
+        if (error.code === "RECEIPT_PENDING") {
+            resourceDialog.close();
+            await showReceipts();
+        }
     } finally {
         checking = false;
         resourceControls();
@@ -1001,7 +1012,27 @@ async function scanResources() {
             t(row.external ? (row.canRepair ? "resources.proxyMoved" : "resources.proxyExternal") : row.missing ? "resources.proxyMissing" : "resources.proxy", {n:row.mat.proxySize}) : t(`resources.${state}`);
         return resourceEntry(row.mat.name,label,row.files,false,row.missing || row.external);
     });
-    resourceList.replaceChildren(...entries);
+    const trials = (snapshot.savedTrials || []).map(item=>{
+        const card = receiverRow(t("preview.residual",{object:item.object}),item.material,false);
+        const action = document.createElement("button");
+        const note = document.createElement("p");
+        note.textContent = t("preview.recoveryHelp");
+        action.textContent = t("preview.recover");
+        action.onclick = ()=>{
+            if (checking || operation || report?.snapshot!==snapshot) return;
+            action.textContent = t("preview.confirmRecover");
+            action.onclick = ()=>resourceTask(async()=>{
+                if (operation || report?.snapshot!==snapshot) throw new Error(t("resources.stale"));
+                await EagleOctane.resources(resourceTarget,{root:snapshot.root,recover:item});
+                await scanResources();
+                resourceInfo.textContent = t("preview.recovered");
+            });
+        };
+        card.append(note,action);
+        return card;
+    });
+    if (trials.length) resourceSummary.textContent = t("preview.savedCount",{n:trials.length}) + " " + resourceSummary.textContent;
+    resourceList.replaceChildren(...trials,...entries);
 }
 
 const resourceProgress = (done,total) => { resourceSummary.textContent = t("resources.progress",{done,total}); };
@@ -1069,13 +1100,19 @@ async function refreshReceivers(scanDisk) {
             const row = receiverRow(EagleOctane.label(session), issue || t("plugin.onlineReady") + version, !issue);
             if (!issue && session.resourceVersion === 1) {
                 const button = document.createElement("button");
-                button.textContent = t("resources.title");
+                button.textContent = t(session.savedTrial ? "preview.checkSaved" : "resources.title");
                 button.onclick = () => openResources({directory, session});
                 row.append(button);
             }
             if (session.tracking === 1 && session.activeSource) {
                 const button = document.createElement("button");
-                button.textContent = t("linked.locate", {name:session.activeSource.name});
+                const source = session.activeSource;
+                if (source.local || source.edited) {
+                    const note = document.createElement("p");
+                    note.textContent = [source.local && t("linked.local"),source.edited && t("linked.edited")].filter(Boolean).join(" · ");
+                    row.append(note);
+                }
+                button.textContent = t("linked.locate", {name:source.name});
                 button.onclick = () => locate(directory, session);
                 row.append(button);
             }
@@ -1109,6 +1146,34 @@ async function refreshReceivers(scanDisk) {
     }
     el("checked").textContent = t("plugin.statusUpdatedAt") + new Date().toLocaleTimeString();
 }
+async function showReceipts() {
+    const panel = el("receipt-panel"), list = el("receipt-list");
+    try {
+        const rows = await EagleOctane.receipts();
+        panel.hidden = !rows.length;
+        list.replaceChildren(...rows.map(row=>{
+            const card = document.createElement("article");
+            const title = document.createElement("strong");
+            title.textContent = [row.destination,row.name || t(`receipt.${row.kind}`)].join(" · ");
+            const status = document.createElement("p");
+            status.textContent = [t(`receipt.${row.state}`),row.result?.name,row.result?.applied,
+                row.result?.error,new Date(row.time).toLocaleString(),row.id.slice(0,8)].filter(Boolean).join(" · ");
+            card.append(title,status);
+            if (row.result || (row.state==="unknown" && Date.now()-row.time>=120000)) {
+                const ack = document.createElement("button");
+                ack.textContent = t(row.result ? "receipt.ack" : "receipt.checked");
+                ack.onclick = async()=>{
+                    ack.disabled = true;
+                    try { await EagleOctane.acknowledge(row); await showReceipts(); }
+                    catch(error) { status.textContent = error.message; }
+                };
+                card.append(ack);
+            }
+            return card;
+        }));
+    } catch(e) { panel.hidden=false; list.textContent=e.message; }
+}
+el("receipt-refresh").onclick = showReceipts;
 async function openSettings() {
     if (installing || trial) return;
     el("repeat-mode").value = localStorage.getItem(repeatPreference) || "auto";
@@ -1119,7 +1184,7 @@ async function openSettings() {
     displacementToggle.checked = localStorage.getItem(displacementKey) === "true";
     el("backups").hidden = !require("fs").existsSync(SurfaceReceivers.backupRoot());
     if (!receiverDialog.open) receiverDialog.showModal();
-    await refreshReceivers(true);
+    await Promise.all([refreshReceivers(true),showReceipts()]);
     if (receiverDialog.open && !receiverTimer) receiverTimer = setInterval(() => refreshReceivers(false), 3000);
 }
 // Only contact GitHub on an explicit click. Never execute or open URLs from the response.

@@ -113,7 +113,8 @@
     "projectWentOfflineSelectItAgain": "目标工程已离线，请重新选择",
     "projectOrEngineChangedSendAgain": "目标工程或渲染器已变化，请重新发送",
     "applicationIsBusyCloseModalDialogsOrTryAgainLater": "目标程序正忙，请关闭模态窗口或等操作结束后重试。",
-    "noReceiptYetCheckTheMaterialListBeforeRetrying": "目标程序尚未回报结果，请先检查材质管理器，再决定是否重试。"
+    "noReceiptYetCheckTheMaterialListBeforeRetrying": "目标程序尚未回报结果，请先检查材质管理器，再决定是否重试。",
+    "pending": "上次操作尚未确认，已暂停重复提交。请在「设置与接收端」查询结果。"
   },
   "receivers": {
     "bundledBlenderExtensionIsMissingOrDuplicated": "随包 Blender 接收器缺失或重复",
@@ -124,14 +125,14 @@
     "planChanged": "目标文件或扩展仓库已改变。请重新查看安装计划。",
     "unsupportedEntry": "接收端含有链接或特殊文件，无法建立完整备份。",
     "backupOverlap": "备份目录与接收端目录重叠，请更换目标位置。",
-    "restoreFile": "退出 Cinema 4D，将本备份中的 EagleOctane.pyp 复制回上方原路径，然后重新启动 Cinema 4D。",
+    "restoreFile": "退出 Cinema 4D。将原路径中的整个 EagleOctane 文件夹移到插件目录之外，再把备份中的 EagleOctane 文件夹复制回原位，重启后核对接收端版本和标签。",
     "restoreFolder": "退出 Blender。将上方路径中现有的 eagle_material_bridge 文件夹移到扩展仓库以外，再将本备份中的同名文件夹复制回原路径，然后重新启动 Blender。",
     "fileDiffers": "已安装，文件内容与随附版本不同",
     "conflict": "目标已被其他文件或目录占用",
     "add": "新增",
     "update": "更新",
     "skipped": "跳过 · {{reason}}",
-    "overwriteFile": "将先备份现有文件，再用随附的 EagleOctane.pyp 替换它。本地修改可从备份恢复。",
+    "overwriteFile": "将备份整个 EagleOctane 目录并一起更新接收脚本和标签资源。请先保存工程并退出 Cinema 4D。",
     "overwriteFolder": "将先备份整个扩展目录，再用随附版本更新。本地脚本和自定义文件可能被覆盖或移除，可从备份恢复。",
     "registerAndEnable": "Blender 将把上方扩展目录的父目录注册为仓库，并安装、启用此扩展。",
     "enable": "Blender 将在此仓库安装并启用扩展。",
@@ -142,7 +143,9 @@
     "overlappingTargets": "所选目标路径重叠。请只勾选一个目标，或修改路径。",
     "backupSaved": "备份已保存至 {{folder}}。打开备份位置，按 RESTORE.txt 中的步骤恢复。",
     "repositoriesUnavailable": "无法读取 Blender 仓库列表，请重新检测后再试。",
-    "backupFailed": "备份失败，已停止更新。{{reason}}"
+    "backupFailed": "备份失败，已停止更新。{{reason}}",
+    "rollbackFailed": "未能恢复接收端。请保留 {{folder}} 并按备份说明恢复。{{reason}}",
+    "tagFiles": "本次需安装或更新 {{n}} 个标签资源文件。"
   },
   "release": {
     "check": "检查更新",
@@ -212,7 +215,7 @@
     "replace": "贴图或分辨率已变化。更新会影响所有使用该材质的物体，仅替换原贴图节点的图像。",
     "multiple": "找到多个同源版本。请在宿主选中目标材质后重新读取，或另建副本。",
     "layout": "通道或处理方式已变化。为保留现有节点，请另建副本。",
-    "changed": "原贴图节点已修改、丢失或不可编辑。请另建副本。",
+    "changed": "贴图路径、节点或通道连接已改变，或节点不可编辑。已暂停更新，请检查接线或另建副本。",
     "stale": "目标或来源已变化，请重新读取后再试。",
     "reuse": "复用已有材质",
     "update": "更新已有材质",
@@ -226,7 +229,10 @@
     "gone": "找不到原目录，可能已删除。",
     "wrongLibrary": "当前素材库与原库不一致。请切换回原素材库后再试。",
     "noId": "未能读取素材库或目录标识，本次仅新建。",
-    "old": "接收端暂不支持复用和定位，本次仅新建。请更新并重启宿主。"
+    "old": "接收端暂不支持复用和定位，本次仅新建。请更新并重启宿主。",
+    "local": "本地版本，重复发送时跳过",
+    "edited": "贴图路径、节点或通道连接已变化，自动换图暂停",
+    "localSkipped": "已跳过同源本地版本，保留其节点和贴图。"
   },
   "picker": {
     "open": "连续试材",
@@ -266,7 +272,16 @@
     "changed": "物体或材质分配已改变，已停止切换。请检查原物体。",
     "inUse": "此工程正在试材，请先保留或还原。",
     "expired": "试材已结束或工程已切换，请检查原物体后重新读取。",
-    "stopped": "试材已停止"
+    "stopped": "试材已停止",
+    "keepFailed": "保留试材失败，已结束试材。请核对物体的原材质和标签。",
+    "checkSaved": "检查未结束的试材与贴图",
+    "beforeSave": "保存 C4D 工程前，请先保留或还原试材。",
+    "residual": "{{object}} 有未结束的试材",
+    "recoveryHelp": "移除临时材质标签，保留试材材质为本地副本。可在 C4D 撤销。",
+    "recover": "恢复试材前分配",
+    "confirmRecover": "确认移除临时标签",
+    "recovered": "已移除试材标签。请核对分配并手动保存工程。",
+    "savedCount": "发现 {{n}} 个未结束的试材。"
   },
   "resources": {
     "proxy": "{{n}}K 工程副本",
@@ -307,5 +322,21 @@
     "success": "已处理 {{changed}} 个材质，跳过 {{skipped}} 个，新增 {{copied}} 个文件。",
     "saveWithTex": "请保存工程。迁移时请一并带走同目录的 tex 文件夹，并检查 C4D 贴图的绝对路径。",
     "save": "请保存工程以保留重连结果。"
+  },
+  "receipt": {
+    "title": "待核对的操作",
+    "refresh": "查询结果",
+    "ack": "已知晓",
+    "checked": "已核对工程，解除拦截",
+    "queued": "等待宿主接收，请勿重复发送",
+    "working": "宿主正在处理，请勿重复发送",
+    "unknown": "结果未知，请先在宿主中核对工程，避免重复操作",
+    "done": "操作已完成，请勿重复发送",
+    "failed": "操作失败，请核对工程",
+    "choice": "上次请求需要选择，未执行。请重新读取。",
+    "apply": "工程贴图操作",
+    "keep": "保留试材",
+    "recover": "恢复试材前分配",
+    "import": "导入材质"
   }
 }

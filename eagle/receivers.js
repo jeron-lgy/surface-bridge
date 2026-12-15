@@ -104,13 +104,12 @@ const SurfaceReceivers = (() => {
     function changed() {
         return new Error(t("receivers.planChanged"));
     }
-    // Install the native tag's description alongside the receiver. Resource
-    // files are immutable. Never replace an unrelated file or follow links.
-    async function tagResources(bundle, target) {
-        const root = path.dirname(target);
+    const receiverVersion = text => /^RECEIVER_VERSION\s*=\s*"(\d+\.\d+\.\d+)"/m.exec(text)?.[1] || "";
+    const normalized = text => text.replace(/\r\n/g,"\n");
+    async function tagResources(bundle, target, previous) {
         const source = path.join(bundle, "res");
-        const dir = path.join(root, "res");
-        const missing = [];
+        const history = JSON.parse(await fs.readFile(path.join(bundle,"c4d-resources.json"),"utf8"));
+        const changes = [];
         async function visit(from, to) {
             const folder = await statEntry(to);
             if (folder && !folder.isDirectory()) return false;
@@ -121,29 +120,37 @@ const SurfaceReceivers = (() => {
                     if (!await visit(file,out)) return false;
                 } else if (stat.isFile()) {
                     const dest = await statEntry(out);
-                    if (!dest) missing.push({file,out});
-                    else if (!dest.isFile() || (await read(out)).replace(/\r\n/g,"\n") !==
-                             (await read(file)).replace(/\r\n/g,"\n")) return false;
+                    const key = path.relative(source,file).split(path.sep).join("/");
+                    if (dest) {
+                        if (!dest.isFile()) return false;
+                        const original = normalized(await read(out));
+                        if (original === normalized(await read(file))) continue;
+                        const digest = crypto.createHash("sha256").update(original).digest("hex");
+                        if (history[previous]?.[key] !== digest) return false;
+                    }
+                    changes.push({file,out,replace:!!dest});
                 } else return false;
             }
             return true;
         }
-        return await visit(source,dir) ? missing : null;
+        return await visit(source,path.join(path.dirname(target),"res")) ? changes : null;
     }
     async function inspect(app, target, pluginRoot) {
         const bundle = path.join(pluginRoot, "packages");
         const entry = await statEntry(target);
         if (app.profiles) {
             const source = path.join(bundle, "EagleOctane.pyp");
-            const resources = await tagResources(bundle,target);
-            if (!resources) return {status:"conflict"};
-            if (!entry) return {status:"missing", source, resources};
-            if (!entry.isFile()) return {status:"conflict"};
-            const content = await fs.readFile(target, "utf8");
-            if (!receiverId.test(content)) return {status:"conflict"};
+            if (entry && !entry.isFile()) return {status:"conflict"};
+            const content = entry ? await fs.readFile(target,"utf8") : "";
+            if (entry && !receiverId.test(content)) return {status:"conflict"};
             const bundled = await fs.readFile(source, "utf8");
-            const current = content.replace(/\r\n/g,"\n") === bundled.replace(/\r\n/g,"\n");
-            return {status:current && !resources.length ? "current" : "update", source, resources};
+            const previous = receiverVersion(content), version = receiverVersion(bundled);
+            if (previous && previous.localeCompare(version,"en",{numeric:true}) > 0)
+                return {status:"newer",previous,version};
+            const resources = await tagResources(bundle,target,previous);
+            if (!resources) return {status:"conflict"};
+            const current = normalized(content) === normalized(bundled) && !resources.length;
+            return {status:!entry ? "missing" : current ? "current" : "update", source, resources,previous,version};
         }
         const {file:source, version} = await blenderBundle(bundle);
         if (!entry) return {status:"missing", source, version};
@@ -192,10 +199,15 @@ const SurfaceReceivers = (() => {
             throw new Error(t("plugin.enterAnAbsolutePluginDirectory"));
         }
         const requested = targetPath(app,path.resolve(dir));
+        if (app.profiles && (await statEntry(path.dirname(requested)))?.isSymbolicLink())
+            throw new Error(t("receivers.unsupportedEntry"));
         const target = path.join(await resolvedDirectory(path.dirname(requested)), path.basename(requested));
         const info = await inspect(app, target, pluginRoot);
         const plan = {app, dir, target, ...info};
-        if (info.status === "update") plan.original = await fingerprint(target);
+        if (app.profiles && (info.status === "missing" || info.status === "update")) {
+            plan.tree = path.dirname(target);
+            if (await statEntry(plan.tree)) plan.original = await fingerprint(plan.tree);
+        } else if (info.status === "update") plan.original = await fingerprint(target);
         if (info.status === "update" || info.status === "missing") {
             plan.bundled = await fingerprint(info.source);
             if (app.profiles) plan.bundled += await fingerprint(path.join(path.dirname(info.source),"res"));
@@ -205,15 +217,18 @@ const SurfaceReceivers = (() => {
     }
     async function backup(plan) {
         const root = await resolvedDirectory(backupRoot());
-        const relative = path.relative(plan.target, root);
+        const relative = path.relative(plan.tree || plan.target, root);
         if (!relative || (!relative.startsWith(".." + path.sep) && relative !== ".." && !path.isAbsolute(relative)))
             throw new Error(t("receivers.backupOverlap"));
         await fs.mkdir(root, {recursive:true});
         const folder = await fs.mkdtemp(path.join(root, new Date().toISOString().replace(/:/g,"-") + "-"));
-        const copy = path.join(folder, path.basename(plan.target));
+        const copy = path.join(folder, path.basename(plan.tree || plan.target));
         try {
-            await fs.cp(plan.target, copy, {recursive:true, force:false, errorOnExist:true});
+            await fs.cp(plan.tree || plan.target, copy, {recursive:true, force:false, errorOnExist:true});
             if (await fingerprint(copy) !== plan.original) throw changed();
+            // Keep the legacy single-file backup path for older recovery instructions.
+            if (plan.tree && await statEntry(plan.target))
+                await fs.copyFile(path.join(copy,path.basename(plan.target)),path.join(folder,path.basename(plan.target)),COPYFILE_EXCL);
             await fs.writeFile(path.join(folder,"RESTORE.txt"), [
                 plan.app.name, plan.target, "", t(plan.app.profiles ? "receivers.restoreFile" : "receivers.restoreFolder")
             ].join("\r\n"), {flag:"wx"});
@@ -221,6 +236,53 @@ const SurfaceReceivers = (() => {
         } catch (error) {
             await fs.rm(folder, {recursive:true, force:true});
             throw new Error(t("receivers.backupFailed", {reason:error.message}));
+        }
+    }
+    // Prepare a complete sibling tree before switching the receiver and resources together.
+    async function installC4D(plan, pluginRoot) {
+        const parent = path.dirname(plan.tree);
+        await fs.mkdir(parent,{recursive:true});
+        const work = await fs.mkdtemp(path.join(parent,".sb-update-"));
+        const staged = path.join(work,"next"), old = path.join(work,"previous");
+        let moved = false, activated = false;
+        try {
+            if (plan.original) {
+                await fs.cp(plan.tree,staged,{recursive:true,force:false,errorOnExist:true});
+                if (await fingerprint(staged) !== plan.original) throw changed();
+            } else await fs.mkdir(staged);
+            for (const {file,out,replace} of plan.resources) {
+                const dest = path.join(staged,path.relative(plan.tree,out));
+                await fs.mkdir(path.dirname(dest),{recursive:true});
+                await fs.copyFile(file,dest,replace ? 0 : COPYFILE_EXCL);
+            }
+            const script = path.join(staged,path.basename(plan.target));
+            await fs.copyFile(plan.source,script);
+            if ((await inspect(plan.app,script,pluginRoot)).status !== "current") throw changed();
+            const fresh = await planInstall(plan.app,plan.dir,pluginRoot);
+            if (fresh.target !== plan.target || fresh.original !== plan.original ||
+                fresh.bundled !== plan.bundled || fresh.status !== plan.status) throw changed();
+            if (plan.original) {
+                await fs.rename(plan.tree,old);
+                moved = true;
+                if (await fingerprint(old) !== plan.original) throw changed();
+            }
+            await fs.rename(staged,plan.tree);
+            activated = true;
+            if ((await inspect(plan.app,plan.target,pluginRoot)).status !== "current")
+                throw new Error(t("plugin.receiverMissingFromDestination"));
+            moved = false;
+        } catch (error) {
+            try {
+                if (activated) await fs.rename(plan.tree,staged);
+                if (moved) await fs.rename(old,plan.tree);
+                moved = false;
+            } catch (rollback) {
+                throw new Error(t("receivers.rollbackFailed",{folder:work,reason:rollback.message}));
+            }
+            throw error;
+        } finally {
+            // Never remove the displaced tree if restoring it failed.
+            if (!moved) await fs.rm(work,{recursive:true,force:true}).catch(()=>{});
         }
     }
     async function install(plan, pluginRoot) {
@@ -231,29 +293,15 @@ const SurfaceReceivers = (() => {
             latest.bundled !== plan.bundled || latest.repo?.id !== plan.repo?.id || latest.repo?.register !== plan.repo?.register)
             throw changed();
 
-        const folder = plan.status === "update" ? await backup(plan) : null;
+        const folder = plan.original ? await backup(plan) : null;
         async function checkTarget() {
             if (plan.status === "missing" ? await statEntry(plan.target) : await fingerprint(plan.target) !== plan.original)
                 throw changed();
         }
         try {
             if (plan.app.profiles) {
-                await fs.mkdir(path.dirname(plan.target), {recursive:true});
-                for (const {file,out} of latest.resources) {
-                    await fs.mkdir(path.dirname(out),{recursive:true});
-                    if (await fs.realpath(path.dirname(out)) !== path.dirname(out)) throw changed();
-                    await fs.copyFile(file,out,COPYFILE_EXCL);
-                }
-                if (!folder) {
-                    await fs.copyFile(plan.source, plan.target, COPYFILE_EXCL);
-                } else {
-                    const temp = plan.target + "." + crypto.randomUUID() + ".tmp";
-                    try {
-                        await fs.copyFile(plan.source, temp, COPYFILE_EXCL);
-                        await checkTarget();
-                        await fs.rename(temp, plan.target);
-                    } finally { await fs.rm(temp,{force:true}); }
-                }
+                await installC4D(latest,pluginRoot);
+                return folder;
             } else {
                 const dir = path.dirname(plan.target);
                 const lookup = async () => {

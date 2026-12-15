@@ -113,7 +113,8 @@
     "projectWentOfflineSelectItAgain": "Project went offline. Select it again.",
     "projectOrEngineChangedSendAgain": "Project or engine changed. Send again.",
     "applicationIsBusyCloseModalDialogsOrTryAgainLater": "Application is busy. Close modal dialogs or try again later.",
-    "noReceiptYetCheckTheMaterialListBeforeRetrying": "No receipt yet. Check the material list before retrying."
+    "noReceiptYetCheckTheMaterialListBeforeRetrying": "No receipt yet. Check the material list before retrying.",
+    "pending": "A previous action is unconfirmed. Check its result in Settings & Receivers before submitting again."
   },
   "receivers": {
     "bundledBlenderExtensionIsMissingOrDuplicated": "Bundled Blender extension is missing or duplicated",
@@ -124,14 +125,14 @@
     "planChanged": "The destination or repository changed. Review the installation plan again.",
     "unsupportedEntry": "A link or special file prevents a complete receiver backup.",
     "backupOverlap": "The backup directory overlaps the receiver. Choose another destination.",
-    "restoreFile": "Close Cinema 4D. Copy the backed-up EagleOctane.pyp to the original path above, then restart Cinema 4D.",
+    "restoreFile": "Quit Cinema 4D. Move the installed EagleOctane folder outside the plugins directory. Copy the entire backed-up EagleOctane folder into its place. Restart and check the version and tag.",
     "restoreFolder": "Close Blender. Move the current eagle_material_bridge folder out of the extension repository. Copy the backed-up folder to the original path above, then restart Blender.",
     "fileDiffers": "Installed file differs from the bundled receiver",
     "conflict": "Destination occupied by an unrecognized file or folder",
     "add": "New installation",
     "update": "Update",
     "skipped": "Skipped · {{reason}}",
-    "overwriteFile": "The existing file will be backed up and replaced with the bundled EagleOctane.pyp. Local edits can be restored from the backup.",
+    "overwriteFile": "The entire EagleOctane folder will be backed up. The script and tag resources update together. Save your project and quit Cinema 4D first.",
     "overwriteFolder": "The entire extension folder will be backed up before the update. Local scripts and custom files may be overwritten or removed and can be restored from the backup.",
     "registerAndEnable": "Blender will register the parent of the extension folder above as a repository, then install and enable the extension.",
     "enable": "Blender will install and enable the extension in this repository.",
@@ -142,7 +143,9 @@
     "overlappingTargets": "Selected paths overlap. Select only one of these targets or change its path.",
     "backupSaved": "Backup saved in {{folder}}. Open the backup location and follow RESTORE.txt to restore it.",
     "repositoriesUnavailable": "Could not read Blender repositories. Refresh the receiver list and try again.",
-    "backupFailed": "Backup failed. Update stopped. {{reason}}"
+    "backupFailed": "Backup failed. Update stopped. {{reason}}",
+    "rollbackFailed": "Could not restore the receiver. Keep {{folder}} and follow the backup instructions. {{reason}}",
+    "tagFiles": "Tag resources to install or update · {{n}}"
   },
   "release": {
     "check": "Check for updates",
@@ -212,7 +215,7 @@
     "replace": "Maps or resolution changed. Updating replaces images on the original texture nodes for all objects sharing this material.",
     "multiple": "Multiple matches. Select the intended material in the host and read the selection again, or create a copy.",
     "layout": "Channel layout or processing has changed. Create a copy to keep your existing nodes.",
-    "changed": "The original texture nodes have changed, are missing or cannot be edited. Create a copy.",
+    "changed": "Texture paths, nodes or connections changed, or editing is unavailable. Check the connections or create a copy.",
     "stale": "The source or destination changed. Read the selection again.",
     "reuse": "Reuse material",
     "update": "Update material",
@@ -226,7 +229,10 @@
     "gone": "The original folder could not be found. It may have been deleted.",
     "wrongLibrary": "The current library differs from the source. Switch back to the original library.",
     "noId": "No library or folder ID available. Created an unlinked material.",
-    "old": "Created an unlinked material. Update the receiver and restart the host for reuse and lookup."
+    "old": "Created an unlinked material. Update the receiver and restart the host for reuse and lookup.",
+    "local": "Local version excluded from matching",
+    "edited": "A texture, node or channel connection changed. Automatic replacement paused.",
+    "localSkipped": "Skipped local versions from the same source. Their nodes and textures were preserved."
   },
   "picker": {
     "open": "Try materials",
@@ -266,7 +272,16 @@
     "changed": "The object or assignment changed. Switching stopped. Check the original object.",
     "inUse": "A preview is in progress. Keep or restore it first.",
     "expired": "The preview ended or the project changed. Check the original object and read the selection again.",
-    "stopped": "Preview stopped"
+    "stopped": "Preview stopped",
+    "keepFailed": "Could not keep the preview. Preview ended. Check the original material and tags.",
+    "checkSaved": "Check unfinished previews and textures",
+    "beforeSave": "Keep or restore the preview before saving in C4D.",
+    "residual": "Unfinished preview on {{object}}",
+    "recoveryHelp": "Remove the temporary tag and keep the preview material as a local copy. Undo is available in C4D.",
+    "recover": "Restore original assignment",
+    "confirmRecover": "Confirm removal of temporary tag",
+    "recovered": "Preview tag removed. Check the assignment and save the project.",
+    "savedCount": "Unfinished previews · {{n}}."
   },
   "resources": {
     "proxy": "{{n}}K project copy",
@@ -307,5 +322,21 @@
     "success": "Updated {{changed}} materials, skipped {{skipped}} and copied {{copied}} files.",
     "saveWithTex": "Save the project. When moving it, include the adjacent tex folder and check absolute texture paths in C4D.",
     "save": "Save the project to keep the new paths."
+  },
+  "receipt": {
+    "title": "Unconfirmed actions",
+    "refresh": "Check results",
+    "ack": "Dismiss",
+    "checked": "I checked the project. Allow new requests.",
+    "queued": "Queued. Do not resend.",
+    "working": "In progress. Do not resend.",
+    "unknown": "Result unknown. Check the project before trying again.",
+    "done": "Completed. Do not resend.",
+    "failed": "Failed. Check the project.",
+    "choice": "The request required a choice and did not run. Read the selection again.",
+    "apply": "Project textures",
+    "keep": "Keep preview",
+    "recover": "Restore original assignment",
+    "import": "Import material"
   }
 }

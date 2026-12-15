@@ -190,7 +190,7 @@ def metadata(mat):
         return None
     try:
         data = json.loads(mat.GetDataInstance().GetString(PLUGIN_ID))
-        if (isinstance(data, dict) and all(isinstance(data.get(k), dict) for k in ("source", "handles", "maps", "options"))
+        if (isinstance(data, dict) and not data.get("trial") and all(isinstance(data.get(k), dict) for k in ("source", "handles", "maps", "options"))
                 and data.get("token") and data.get("engine") and data["source"].get("library") and data["source"].get("folder")):
             return data
     except (TypeError, ValueError):
@@ -209,6 +209,86 @@ def current_material(doc):
         return selected[0] if len(selected) == 1 else None
     target = assignment_target(doc)
     return target[2][c4d.TEXTURETAG_MATERIAL] if target and target[2] else None
+
+
+def expected_sources(data, role):
+    roles = [role]
+    if role == "albedo" and "ao" in data["handles"]:
+        roles.append("ao")
+    result = set()
+    for key in roles:
+        op = data["options"].get(key)
+        result.add((data["handles"][key], op if op in ("R", "G", "B") else None))
+    return result
+
+
+def octane_sources(shader):
+    """Read shader links, stopping at image nodes (their UV inputs are unrelated)."""
+    pending, visited, sources = [(shader, None)], set(), set()
+    while pending:
+        node, channel = pending.pop()
+        if (node, channel) in visited:
+            continue
+        visited.add((node, channel))
+        if node.CheckType(IMAGE_TEXTURE):
+            sources.add((node.GetDataInstance().GetString(PLUGIN_ID), channel))
+            continue
+        if node.CheckType(1056190):
+            index = node[c4d.CHNPICK_CHANNEL]
+            if index not in (0, 1, 2):
+                return None
+            channel = "RGB"[index]
+        for _, value in node.GetDataInstance():
+            if isinstance(value, c4d.BaseShader):
+                pending.append((value, channel))
+    return sources
+
+
+def redshift_sources(port, images):
+    """Walk upstream, retaining the splitter output for shared ORM samplers."""
+    import maxon
+    pending, visited, sources = [(port, None)], set(), set()
+    while pending:
+        socket, channel = pending.pop()
+        for output, _ in socket.GetConnections(maxon.PORT_DIR.INPUT):
+            node = output.GetAncestor(maxon.NODE_KIND.NODE)
+            path = str(node.GetPath())
+            branch = channel
+            socket_id = str(output.GetId())
+            if ".rscolorsplitter.out" in socket_id:
+                branch = socket_id.rsplit(".out", 1)[-1].upper()
+            if (path, branch) in visited:
+                continue
+            visited.add((path, branch))
+            if path in images:
+                sources.add((path, branch))
+            else:
+                pending.extend((child, branch) for child in node.GetInputs().GetChildren())
+    return sources
+
+
+def redshift_links(graph, data, images):
+    import maxon
+    standard = "com.redshift3d.redshift4c4d.nodes.core.standardmaterial"
+    output = "com.redshift3d.redshift4c4d.node.output"
+    surfaces = maxon.GraphModelHelper.FindNodesByAssetId(graph, maxon.Id(standard), True)
+    outputs = maxon.GraphModelHelper.FindNodesByAssetId(graph, maxon.Id(output), True)
+    if len(surfaces) != 1 or len(outputs) != 1:
+        return False
+    final = outputs[0].GetInputs()
+    links = final.FindChild(output + ".surface").GetConnections(maxon.PORT_DIR.INPUT)
+    if len(links) != 1 or links[0][0].GetAncestor(maxon.NODE_KIND.NODE) != surfaces[0]:
+        return False
+    for role in data["handles"].keys() & RS_PORTS.keys():
+        port = surfaces[0].GetInputs().FindChild(standard + "." + RS_PORTS[role])
+        if redshift_sources(port, images) != expected_sources(data, role):
+            return False
+    if "displacement" in data["handles"]:
+        port = final.FindChild(output + ".displacement")
+        if not data["options"].get("connectDisplacement", True):
+            return not port.GetConnections(maxon.PORT_DIR.INPUT)
+        return redshift_sources(port, images) == expected_sources(data, "displacement")
+    return True
 
 
 def bindings(mat, data, maps):
@@ -236,6 +316,17 @@ def bindings(mat, data, maps):
             shader = shader.GetNext()
     if data["handles"].keys() != maps.keys():
         return None
+    if graph is not None:
+        if not redshift_links(graph, data, nodes):
+            return None
+    else:
+        for role in maps.keys() & SLOTS.keys():
+            shader = mat[getattr(c4d, SLOTS[role])]
+            if role == "displacement" and not data["options"].get("connectDisplacement", True):
+                if shader:
+                    return None
+            elif not shader or octane_sources(shader) != expected_sources(data, role):
+                return None
     for role, handle in data["handles"].items():
         node = nodes.get(handle)
         if node is None:
@@ -257,9 +348,16 @@ def update_images(doc, mat, request):
         directory = tex_dir(doc.GetDocumentPath())
         targets = {role:str(checked_local(directory, name)) for role, name in request["archive"].items()}
     graph, plan = bindings(mat, data, targets)
+    for file, revision in request.get("_verified", {}).items():
+        if file.is_symlink() or file_revision(file) != revision:
+            raise ValueError("resources.changedCopy")
     doc.AddUndo(c4d.UNDOTYPE_CHANGE, mat)
     if graph is not None:
-        with graph.BeginTransaction() as transaction:
+        # UNDOTYPE_CHANGE already snapshots the full material. Separate graph
+        # records split multi-material undo in C4D 2027, even with UNDO_MODE.ADD.
+        settings = maxon.DataDictionary()
+        settings.Set(maxon.nodes.UndoMode, maxon.nodes.UNDO_MODE.NONE)
+        with graph.BeginTransaction(settings) as transaction:
             for port, path in plan:
                 # GetPortValue still returns the old effective URL until Commit.
                 if not port.SetPortValue(maxon.Url(path)):
@@ -351,7 +449,7 @@ def prepare_resources(materials, root, request):
             key = data["token"]
             candidates[key] = None if key in candidates else (mat, data)
     prepared = []
-    cache = {}
+    cache, verified = {}, {}
     for change in request["changes"]:
         pair = candidates.pop(change["token"], None)
         if not pair:
@@ -371,7 +469,7 @@ def prepare_resources(materials, root, request):
             if hashes != change.get("archiveHashes") or hashes.keys() != maps.keys():
                 raise ValueError("resources.stale")
             files = {k:checked_local(directory, name) for k,name in archive.items()}
-            verify_archive(files, hashes)
+            verify_archive(files, hashes, verified)
             prepared.append((mat, dict(maps=maps, options=data["options"], source=source,
                 engine=data["engine"], archive=archive, archiveHashes=hashes, proxy=data["proxy"])))
             continue
@@ -380,12 +478,20 @@ def prepare_resources(materials, root, request):
         if archive:
             if not root or archive.keys() != maps.keys() or maps != data["maps"] or source != data["source"]:
                 raise ValueError("resources.stale")
-            for role, name in archive.items():
-                file = checked_local(tex_dir(root), name)
-                fingerprint = (change.get("archiveHashes") or {}).get(role, "")
-                if (not ARCHIVE_NAME.fullmatch(name) and not re.fullmatch("[0-9a-f]{64}", fingerprint)
-                        or file.suffix.lower() != Path(maps[role]).suffix.lower() or not file.is_file()):
+            directory = tex_dir(root)
+            files = {role:checked_local(directory, name) for role, name in archive.items()}
+            hashes = change.get("archiveHashes") or {}
+            if hashes and hashes.keys() != maps.keys():
+                raise ValueError("resources.stale")
+            for role, file in files.items():
+                if file.suffix.lower() != Path(maps[role]).suffix.lower() or not file.is_file():
                     raise ValueError("resources.stale")
+                # For repairs, also pin the content to the original scene record.
+                if data.get("archive"):
+                    previous = archive_digest(data["archive"][role], data.get("archiveHashes"), role)
+                    if previous != archive_digest(file.name, hashes, role):
+                        raise ValueError("resources.changedCopy")
+            verify_archive(files, hashes, verified)
         else:
             if data.get("archive"):
                 raise ValueError("resources.stale")
@@ -403,29 +509,103 @@ def prepare_resources(materials, root, request):
                                    engine=data["engine"], archive=archive, archiveHashes=change.get("archiveHashes"))))
     if not prepared:
         raise ValueError("resources.noAction")
+    for _, change in prepared:
+        if change["archive"]:
+            paths = (Path(root) / "tex" / name for name in change["archive"].values())
+            change["_verified"] = {file:verified[file][0] for file in paths}
     return prepared
 
-def resource_command(doc, request):
-    root = doc.GetDocumentPath() or ""
-    if request["resourceAction"] == "scan":
-        return inventory(doc.GetMaterials(), root)
-    prepared = prepare_resources(doc.GetMaterials(), root, request)
-    c4d.StopAllThreads()
-    changed = 0
-    doc.StartUndo()
+
+def saved_trials(doc):
+    """Only pair a marked texture tag with its own temporary material."""
+    candidates = {}
+    stack = list(doc.GetObjects())
+    while stack:
+        obj = stack.pop()
+        stack.extend(obj.GetChildren())
+        slots = [t for t in obj.GetTags() if t.CheckType(c4d.Ttexture)]
+        for tag in slots:
+            key = tag.GetDataInstance().GetString(PLUGIN_ID)
+            if not re.fullmatch(r"trial:[0-9a-f]{32}", key):
+                continue
+            mat = tag[c4d.TEXTURETAG_MATERIAL]
+            pair = None
+            if mat and tag == slots[-1] and not tag[c4d.TEXTURETAG_RESTRICTION]:
+                record = trial_record(mat)
+                if (record and record["trial"] == key and record["trialSlots"] == len(slots)
+                        and mat.GetName() == "[SB Preview] " + record["trialName"]):
+                    pair = (tag, mat, record)
+            candidates[key] = None if key in candidates else pair
+    return {key:pair for key,pair in candidates.items() if pair}
+
+
+def trial_record(mat):
     try:
-        for mat, change in prepared:
-            update_images(doc, mat, change)
-            changed += 1
+        record = json.loads(mat.GetDataInstance().GetString(PLUGIN_ID))
+        if isinstance(record, dict) and record.get("trial") and record.get("trialSlots") in (1, 2) and isinstance(record.get("trialName"), str):
+            return record
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+def finish_trial_material(mat, record, local=False):
+    record = dict(record)
+    mat.SetName(record.pop("trialName"))
+    record.pop("trial")
+    record.pop("trialSlots")
+    if local and record:
+        record["local"] = True
+    mat.GetDataInstance().SetString(PLUGIN_ID, json.dumps(record) if record else "")
+
+
+def recover_trial(doc, request):
+    pair = saved_trials(doc).get(request.get("trialId"))
+    if not pair:
+        raise ValueError("resources.stale")
+    tag, mat, record = pair
+    if (request.get("object") != tag.GetObject().GetName() or request.get("material") != mat.GetName()):
+        raise ValueError("resources.stale")
+    c4d.StopAllThreads()
+    undo = ImportUndo(doc)
+    if not doc.StartUndo():
+        raise RuntimeError("无法开始撤销记录")
+    try:
+        undo.AddUndo(c4d.UNDOTYPE_CHANGE, mat)
+        # A node, selection or another object may now reference this material.
+        # Keep it as a local copy rather than deleting a potentially shared graph.
+        finish_trial_material(mat, record, local=True)
+        undo.AddUndo(c4d.UNDOTYPE_DELETEOBJ, tag)
+        tag.Remove()
     except Exception:
         doc.EndUndo()
-        if changed:
+        if undo.recorded:
             doc.DoUndo()
         raise
     else:
         doc.EndUndo()
     c4d.EventAdd()
-    return dict(ok=True, changed=changed)
+    return dict(ok=True, changed=1, name=mat.GetName())
+
+
+def resource_command(doc, request):
+    root = doc.GetDocumentPath() or ""
+    if request["resourceAction"] == "scan":
+        snapshot = inventory(doc.GetMaterials(), root)
+        snapshot["savedTrials"] = [dict(trialId=key, object=tag.GetObject().GetName(), material=mat.GetName())
+                                   for key,(tag,mat,_) in saved_trials(doc).items()]
+        return snapshot
+    if request["resourceAction"] == "recover":
+        if request.get("root") != root:
+            raise ValueError("resources.stale")
+        return recover_trial(doc, request)
+    prepared = prepare_resources(doc.GetMaterials(), root, request)
+    c4d.StopAllThreads()
+    with ImportUndo(doc) as undo:
+        for mat, change in prepared:
+            update_images(undo, mat, change)
+    c4d.EventAdd()
+    return dict(ok=True, changed=len(prepared))
 
 
 def record_for(request, handles):
@@ -438,7 +618,8 @@ def active_source(mat):
     if not data:
         return None
     return dict(library=data["source"]["library"], folder=data["source"]["folder"],
-                name=material_name(mat), token=data["token"])
+                name=material_name(mat), token=data["token"], local=bool(data.get("local")),
+                edited=not intact_images(mat, data))
 
 
 def match_material(request, materials, active):
@@ -559,11 +740,25 @@ class ImportUndo:
         self.doc = doc
         self.recorded = False
 
+    def __enter__(self):
+        if not self.doc.StartUndo():
+            raise RuntimeError("无法开始撤销记录，已停止操作")
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        if not self.doc.EndUndo():
+            raise RuntimeError("无法结束撤销记录，请检查工程")
+        if exc_type is not None and self.recorded:
+            if not self.doc.DoUndo():
+                raise RuntimeError("自动撤销失败，请检查工程")
+            c4d.EventAdd()
+        return False
+
     def AddUndo(self, kind, obj):
         if not self.doc.AddUndo(kind, obj):
             if kind == c4d.UNDOTYPE_NEWOBJ:
                 obj.Remove()
-            raise RuntimeError("无法记录撤销，已停止导入")
+            raise RuntimeError("无法记录撤销，已停止操作")
         self.recorded = True
 
     def GetDocumentPath(self):
@@ -583,6 +778,15 @@ def import_material(doc, request):
         if tag is None:
             new_tag = c4d.BaseTag(c4d.Ttexture)
             new_tag[c4d.TEXTURETAG_PROJECTION] = c4d.TEXTURETAG_PROJECTION_UVW
+    local_skipped = False
+    if request.get("source"):
+        origin = request["source"]
+        for candidate in doc.GetMaterials():
+            record = metadata(candidate)
+            if (record and record.get("local") and record["engine"] == request["engine"]
+                    and all(record["source"].get(k) == origin.get(k) for k in ("library","folder"))):
+                local_skipped = True
+                break
     tracked = bool(request.get("source") and metadata(mat))
     same = bool(target and tag and tag[c4d.TEXTURETAG_MATERIAL] == mat)
     controller = controller_for(obj) if same else None
@@ -592,14 +796,11 @@ def import_material(doc, request):
             (not tracked or (ready and linked_slot(controller) == tag)))):
         if tracked and not target:
             ASSIGNMENTS.watch(doc, mat)
-        return {"name":mat.GetName(), "action":action, "channels":list(sources), "project":doc.GetDocumentName(),
+        return {"name":mat.GetName(), "action":action, "localSkipped":local_skipped, "channels":list(sources), "project":doc.GetDocumentName(),
                 "proxySize":((metadata(mat) or {}).get("proxy") or {}).get("size"),
                 "archived":bool((metadata(mat) or {}).get("archive")),
                 "applied":obj.GetName() if target else None}
-    undo = ImportUndo(doc)
-    if not doc.StartUndo():
-        raise RuntimeError("无法开始撤销记录，已停止导入")
-    try:
+    with ImportUndo(doc) as undo:
         if new:
             doc.InsertMaterial(mat)
             undo.AddUndo(c4d.UNDOTYPE_NEWOBJ, mat)
@@ -615,34 +816,34 @@ def import_material(doc, request):
                 tag[c4d.TEXTURETAG_MATERIAL] = mat
             if tracked:
                 ensure_controller(undo, obj, tag if tag is not None else new_tag)
-    except Exception:
-        doc.EndUndo()
-        if undo.recorded:
-            if not doc.DoUndo():
-                raise RuntimeError("导入失败，自动撤销失败，请检查工程")
-            c4d.EventAdd()
-        raise
-    else:
-        doc.EndUndo()
     if tracked and not target:
         ASSIGNMENTS.watch(doc, mat)
     c4d.EventAdd()
-    return {"name": mat.GetName(), "action": action, "channels": list(sources),
+    return {"name": mat.GetName(), "action": action, "localSkipped":local_skipped, "channels": list(sources),
             "proxySize":((metadata(mat) or {}).get("proxy") or {}).get("size"),
             "archived":bool((metadata(mat) or {}).get("archive")),
             "project": doc.GetDocumentName(), "applied": obj.GetName() if target else None}
 
 
-def discard_preview(doc, mat):
-    if mat is None or not mat.IsAlive() or mat.GetDocument() != doc:
-        return
-    # A second object may have acquired the preview while the user was comparing it.
+def assigned_elsewhere(doc, mat, exclude=None):
     stack = list(doc.GetObjects())
     while stack:
         obj = stack.pop()
         stack.extend(obj.GetChildren())
-        if any(t.CheckType(c4d.Ttexture) and t[c4d.TEXTURETAG_MATERIAL] == mat for t in obj.GetTags()):
-            return
+        if any(tag != exclude and tag.CheckType(c4d.Ttexture) and tag[c4d.TEXTURETAG_MATERIAL] == mat
+               for tag in obj.GetTags()):
+            return True
+    return False
+
+
+def discard_preview(doc, mat):
+    if mat is None or not mat.IsAlive() or mat.GetDocument() != doc:
+        return
+    if assigned_elsewhere(doc, mat):
+        record = trial_record(mat)
+        if record:
+            finish_trial_material(mat, record, local=True)
+        return
     mat.Remove()
 
 
@@ -691,6 +892,7 @@ class MaterialPreview:
             else:
                 self.tag = self.base_tag.GetClone()
             self.obj.InsertTag(self.tag, self.base_tag)
+        self.tag.GetDataInstance().SetString(PLUGIN_ID, trial_record(mat)["trial"])
         self.tag[c4d.TEXTURETAG_MATERIAL] = mat
         self.comparing = False
 
@@ -715,6 +917,10 @@ class MaterialPreview:
         if action in ("begin", "show"):
             # Build a fresh graph before touching the previous candidate.
             mat, _, _, _, _, _ = prepare_material(doc, dict(request, action="copy"))
+            key = "trial:" + uuid.uuid4().hex
+            record = dict(metadata(mat) or {}, trial=key, trialName=request["name"],
+                          trialSlots=2 if self.base_tag is not None else 1)
+            mat.GetDataInstance().SetString(PLUGIN_ID, json.dumps(record))
             mat.SetName("[SB Preview] " + request["name"])
             doc.InsertMaterial(mat)
             try:
@@ -724,25 +930,45 @@ class MaterialPreview:
                 raise
             discard_preview(doc, self.mat)
             self.mat = mat
-            self.name = request["name"]
         elif action == "original":
             self.original_view()
         elif action == "resume":
             self.show(self.mat)
         elif action == "keep" and not self.comparing:
-            doc.StartUndo()
+            shared = assigned_elsewhere(doc, self.mat, self.tag)
+            record = trial_record(self.mat)
+            if not record:
+                raise ValueError("preview.changed")
+            if not doc.StartUndo():
+                raise RuntimeError("无法开始撤销记录")
+            undo = ImportUndo(doc)
             try:
-                doc.AddUndo(c4d.UNDOTYPE_NEWOBJ, self.mat)
-                self.mat.SetName(self.name)
+                if shared:
+                    # The other slots predate Keep. Undo must restore a usable local
+                    # material, never delete it or resurrect a transient preview.
+                    finish_trial_material(self.mat, record, local=True)
+                    undo.AddUndo(c4d.UNDOTYPE_CHANGE, self.mat)
+                else:
+                    undo.AddUndo(c4d.UNDOTYPE_NEWOBJ, self.mat)
                 if self.base_tag is None:
-                    doc.AddUndo(c4d.UNDOTYPE_NEWOBJ, self.tag)
+                    undo.AddUndo(c4d.UNDOTYPE_NEWOBJ, self.tag)
+                    self.tag.GetDataInstance().SetString(PLUGIN_ID, "")
                 else:
                     self.tag.Remove()
-                    doc.AddUndo(c4d.UNDOTYPE_CHANGE, self.base_tag)
+                    undo.AddUndo(c4d.UNDOTYPE_CHANGE, self.base_tag)
                     self.base_tag[c4d.TEXTURETAG_MATERIAL] = self.mat
+                finish_trial_material(self.mat, record)
                 if metadata(self.mat):
-                    ensure_controller(doc, self.obj, self.base_tag or self.tag)
-            finally:
+                    ensure_controller(undo, self.obj, self.base_tag or self.tag)
+            except Exception:
+                doc.EndUndo()
+                if undo.recorded:
+                    doc.DoUndo()
+                if self.tag is not None and self.tag.IsAlive() and self.tag.GetObject() == self.obj:
+                    self.tag.Remove()
+                c4d.EventAdd()
+                raise ValueError("preview.keepFailed")
+            else:
                 doc.EndUndo()
         else:
             raise ValueError("preview.changed")
@@ -943,15 +1169,34 @@ def make_variant(tool, directory, src, digest, size, spec, stem):
         return name, longest, False, output_hash
 
 
-def verify_archive(files, hashes):
+def archive_digest(name, hashes, role):
+    legacy = ARCHIVE_NAME.fullmatch(name)
+    digest = (hashes or {}).get(role) or (legacy.group(1) if legacy else None)
+    if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+        raise ValueError("resources.stale")
+    return digest
+
+
+def file_revision(file):
+    stat = file.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+
+def verify_archive(files, hashes, verified=None):
+    # Hash each distinct file once per operation. Recheck revisions at mutation time.
+    batch = verified is not None
+    if not batch:
+        verified = {}
     digests = {}
     for role, file in files.items():
-        legacy = ARCHIVE_NAME.fullmatch(file.name)
-        expected = (hashes or {}).get(role) or (legacy.group(1) if legacy else None)
-        if file not in digests:
-            digests[file] = file_hash(file)
-        if digests[file] != expected:
-            raise ValueError("归档原图已被改动，请先检查贴图")
+        expected = archive_digest(file.name, hashes, role)
+        if file not in verified:
+            revision = file_revision(file)
+            verified[file] = (revision, file_hash(file))
+        revision, digest = verified[file]
+        if revision != file_revision(file) or digest != expected:
+            raise ValueError("resources.changedCopy" if batch else "工程贴图已被改动，请先检查贴图")
+        digests[file] = digest
     return digests
 
 
@@ -1013,27 +1258,27 @@ def apply_variant(doc, mat, token, root, request):
     if (not data or data["token"] != token or doc.GetDocumentPath() != root or
             not bindings(mat, data, request["maps"])):
         raise ValueError("工程或材质节点已变化，请重试")
-    for path in (request.get("archive") or request["maps"]).values():
-        file = checked_local(tex_dir(root), path) if request.get("archive") else Path(path)
-        if not file.is_file():
-            raise ValueError("贴图已被移走，请重试")
     if request.get("archive"):
         directory = tex_dir(root)
-        verify_archive({k:checked_local(directory, v) for k,v in request["archive"].items()},
-                       request.get("archiveHashes"))
+        files = {role:checked_local(directory, name) for role, name in request["archive"].items()}
+    else:
+        files = {role:Path(path) for role, path in request["maps"].items()}
+    if not all(file.is_file() for file in files.values()):
+        raise ValueError("贴图已被移走，请重试")
+    if request.get("archive"):
+        revisions = {file:file_revision(file) for file in set(files.values())}
+        verify_archive(files, request.get("archiveHashes"))
+        request = dict(request, _verified=revisions)
     c4d.StopAllThreads()
-    doc.StartUndo()
-    try:
-        update_images(doc, mat, request)
-    finally:
-        doc.EndUndo()
+    with ImportUndo(doc) as undo:
+        update_images(undo, mat, request)
     c4d.EventAdd()
 
 
 # Only for the local test build. Replace with assigned Maxon IDs before public release.
 PANEL_ID = 1000009
 FIND_ID = 1000010
-RECEIVER_VERSION = "1.5.1"
+RECEIVER_VERSION = "1.5.2"
 SAVE_PROJECT = 12098
 
 
@@ -1455,7 +1700,8 @@ class MaterialTools:
                 apply_variant(doc, mat, job["token"], job["root"], request)
                 self.status = message
         except Exception as error:
-            self.status = str(error)
+            self.status = {"resources.changedCopy":"工程贴图已被改动，请先检查贴图",
+                           "resources.stale":"归档记录不完整，请先检查贴图"}.get(str(error), str(error))
             if not job["automatic"] and not job["context"][0] and not (self.panel and self.panel.IsOpen()):
                 c4d.gui.MessageDialog(self.status)
 
@@ -1506,8 +1752,10 @@ def tag_view(tag):
                 buttons.update(key for key, k in RESIZE.items() if k in smaller_sizes(size))
                 if proxy:
                     buttons.add(RESTORE)
+        if local:
+            title += "   ·   本地版本"
         if not intact:
-            info = "贴图或节点已手改，已暂停换图"
+            info = "贴图路径或节点已改变 · 已暂停换图，仍可定位"
         elif not project_saved(tag.GetDocument()):
             info = "选择分辨率后请先保存工程"
         elif local:
@@ -1901,6 +2149,8 @@ class MaterialPanel(c4d.gui.GeDialog):
         note = "切换影响共享此材质的所有槽位"
         if data and not intact:
             note = "贴图或节点已手改，已暂停换图，仍可定位"
+        elif local:
+            note = "本地版本 · 从 Eagle 发送时跳过此材质，换图仍影响共用槽位"
         elif data and slot and not local:
             note = "默认影响所有共用槽位，单独修改请先点「仅此槽独立」"
         state = name, info, status, ready, needs_save, proxy, sizes, intact, local, note, bool(TOOLS.job or TOOLS.previewing)
@@ -2046,13 +2296,18 @@ class EagleReceiver(c4d.plugins.MessageData):
         self.next_heartbeat = 0
         self.selection = None
         self.preview = None
+        self.saved_trial = False
 
     def receive(self, doc, request):
         key = request.get("preview")
         step = request.get("step")
         if not key and not self.preview:
-            if request.get("resourceAction") in ("scan", "apply"):
-                return resource_command(doc, request)
+            if request.get("resourceAction") in ("scan", "apply", "recover"):
+                result = resource_command(doc, request)
+                if request["resourceAction"] in ("scan", "recover"):
+                    self.saved_trial = bool(result["savedTrials"] if "savedTrials" in result else saved_trials(doc))
+                    self.next_heartbeat = 0
+                return result
             return import_material(doc, request)
         if self.preview and self.preview.key != key:
             raise ValueError("preview.inUse")
@@ -2070,7 +2325,12 @@ class EagleReceiver(c4d.plugins.MessageData):
             return result
         if not self.preview or step == "begin":
             raise ValueError("preview.expired")
-        result = self.preview.step(request)
+        try:
+            result = self.preview.step(request)
+        except ValueError as error:
+            if str(error) == "preview.keepFailed":
+                self.preview = None
+            raise
         if step == "keep":
             self.preview = None
         return result
@@ -2090,6 +2350,8 @@ class EagleReceiver(c4d.plugins.MessageData):
             preview.cancel()
         if doc != previous:
             self.active_doc = doc
+            self.saved_trial = bool(doc and any(m.GetName().startswith("[SB Preview] ") and trial_record(m)
+                                                 for m in doc.GetMaterials()) and saved_trials(doc))
             self.doc_key = uuid.uuid4().hex
             self.next_heartbeat = 0
         TOOLS.poll(doc, self.preview)
@@ -2119,7 +2381,7 @@ class EagleReceiver(c4d.plugins.MessageData):
                 "receiverPath": __file__, "pid": os.getpid(), "updated": time.time(),
                 "selection": selection, "tracking": 1, "activeSource": active, "resourceVersion": 1,
                 "supportsDisplacementToggle": True, "receiverVersion": RECEIVER_VERSION, "tagReady": TAG_REGISTERED, "tagError": TAG_ERROR,
-                "previewVersion": 1, "selectionName": target[1].GetName() if target else "",
+                "previewVersion": 1, "savedTrial": self.saved_trial, "selectionName": target[1].GetName() if target else "",
             })
             self.next_heartbeat = time.monotonic() + 3
         for job in self.directory.glob("*.request"):

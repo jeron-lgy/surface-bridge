@@ -1,0 +1,37 @@
+{
+  "1.4.0": {
+    "c4d_symbols.h": "d47f833f6cdb23013743fb8a92c5bcc0503082a854d8615512fb677ce089f8d0",
+    "description/Tsurfacebridge.h": "bfb7fb375bc9a17d4894615756ef244de6f49d80d37a0155340c57d35943e9c4",
+    "description/Tsurfacebridge.res": "1a24ca223fb324ac983a918c96e2e0bc13d048ed859e981e07306db5071ff96a",
+    "strings_us/c4d_strings.str": "b8fc3ca8729f33976725676e587683b83872721d64c0ce9115f22d63ab12be95",
+    "strings_us/description/Tsurfacebridge.str": "e47fd89543e57180130443d5fc96907668bd279e88916814287c917e603a28b2"
+  },
+  "1.4.1": {
+    "c4d_symbols.h": "d47f833f6cdb23013743fb8a92c5bcc0503082a854d8615512fb677ce089f8d0",
+    "description/Tsurfacebridge.h": "bfb7fb375bc9a17d4894615756ef244de6f49d80d37a0155340c57d35943e9c4",
+    "description/Tsurfacebridge.res": "1a24ca223fb324ac983a918c96e2e0bc13d048ed859e981e07306db5071ff96a",
+    "strings_us/c4d_strings.str": "b8fc3ca8729f33976725676e587683b83872721d64c0ce9115f22d63ab12be95",
+    "strings_us/description/Tsurfacebridge.str": "e47fd89543e57180130443d5fc96907668bd279e88916814287c917e603a28b2"
+  },
+  "1.5.0": {
+    "c4d_symbols.h": "d47f833f6cdb23013743fb8a92c5bcc0503082a854d8615512fb677ce089f8d0",
+    "description/Tsurfacebridge.h": "bfb7fb375bc9a17d4894615756ef244de6f49d80d37a0155340c57d35943e9c4",
+    "description/Tsurfacebridge.res": "1a24ca223fb324ac983a918c96e2e0bc13d048ed859e981e07306db5071ff96a",
+    "strings_us/c4d_strings.str": "b8fc3ca8729f33976725676e587683b83872721d64c0ce9115f22d63ab12be95",
+    "strings_us/description/Tsurfacebridge.str": "e47fd89543e57180130443d5fc96907668bd279e88916814287c917e603a28b2"
+  },
+  "1.5.1": {
+    "c4d_symbols.h": "d47f833f6cdb23013743fb8a92c5bcc0503082a854d8615512fb677ce089f8d0",
+    "description/Tsurfacebridge.h": "bfb7fb375bc9a17d4894615756ef244de6f49d80d37a0155340c57d35943e9c4",
+    "description/Tsurfacebridge.res": "1a24ca223fb324ac983a918c96e2e0bc13d048ed859e981e07306db5071ff96a",
+    "strings_us/c4d_strings.str": "b8fc3ca8729f33976725676e587683b83872721d64c0ce9115f22d63ab12be95",
+    "strings_us/description/Tsurfacebridge.str": "e47fd89543e57180130443d5fc96907668bd279e88916814287c917e603a28b2"
+  },
+  "1.5.2": {
+    "c4d_symbols.h": "d47f833f6cdb23013743fb8a92c5bcc0503082a854d8615512fb677ce089f8d0",
+    "description/Tsurfacebridge.h": "bfb7fb375bc9a17d4894615756ef244de6f49d80d37a0155340c57d35943e9c4",
+    "description/Tsurfacebridge.res": "1a24ca223fb324ac983a918c96e2e0bc13d048ed859e981e07306db5071ff96a",
+    "strings_us/c4d_strings.str": "b8fc3ca8729f33976725676e587683b83872721d64c0ce9115f22d63ab12be95",
+    "strings_us/description/Tsurfacebridge.str": "e47fd89543e57180130443d5fc96907668bd279e88916814287c917e603a28b2"
+  }
+}

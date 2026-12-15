@@ -51,6 +51,9 @@ nav {align-items:center;justify-content:space-between;padding:8px 16px;border-bo
 #release-info strong {margin-right:auto}
 #release-status {flex-basis:100%;user-select:text}
 #release-status:empty {display:none}
+#receipt-panel {border-block:1px solid var(--line);margin:10px 0;padding-bottom:8px}
+#receipt-panel h2,#resource-list article strong {color:var(--warn)}
+#receipt-panel article {user-select:text}
 #installed {display:grid;gap:10px}
 #installed .install-card {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:7px 14px;border:1px solid var(--line);border-radius:7px;background:var(--panel);padding:12px}
 .install-card label {margin:0}

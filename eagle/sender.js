@@ -146,6 +146,7 @@ const EagleOctane = (() => {
         if (!latest || latest.doc !== session.doc || latest.engine !== session.engine ||
             latest.previewVersion !== 1 || issue(latest))
             throw Object.assign(new Error(t("preview.expired")), {code:"preview.expired"});
+        if (step === "begin" && await optional(receiptFile(directory))) throw pendingError();
         if (step === "begin" && (!session.selection || latest.selection !== session.selection))
             throw new Error(t("preview.selection"));
         if (step === "begin" || step === "show") checkDisplacement(latest,candidate.maps,candidate.options);
@@ -184,37 +185,130 @@ const EagleOctane = (() => {
         if (!latest || latest.doc !== session.doc || latest.engine !== session.engine ||
             latest.resourceVersion !== 1 || issue(latest)) throw new Error(t("resources.stale"));
         return exchange(path.join(directory, randomUUID()), {
-            doc:session.doc, engine:session.engine, resourceAction:operation ? "apply" : "scan",
+            doc:session.doc, engine:session.engine, resourceAction:operation?.recover ? "recover" : operation ? "apply" : "scan",
+            trialId:operation?.recover?.trialId, object:operation?.recover?.object, material:operation?.recover?.material,
             root:operation?.root, changes:operation?.changes, expires:Date.now()/1000+25
         });
     }
-    async function exchange(prefix, payload) {
-        await fs.writeFile(prefix + ".pending", JSON.stringify(payload), { flag: "wx" });
-        await fs.rename(prefix + ".pending", prefix + ".request");
-        const end = Date.now() + 120000;
-        while (Date.now() < end) {
-            let result;
-            try { result = await readJson(prefix + ".result"); }
-            catch (e) {
-                if (e.code !== "ENOENT") throw e;
-                if (Date.now() / 1000 > payload.expires) {
-                    try { await fs.unlink(prefix + ".request"); }
-                    catch (err) { if (err.code !== "ENOENT") throw err; await wait(300); continue; }
-                    throw new Error(t("sender.applicationIsBusyCloseModalDialogsOrTryAgainLater"));
-                }
-                await wait(payload.preview ? 80 : 250);
-                continue;
-            }
-            await fs.unlink(prefix + ".result");
-            if (!result.ok) {
-                const error = new Error(/^(preview|resources)\.\w+$/.test(result.error) ? t(result.error) : result.error);
-                error.code = result.error;
-                throw error;
-            }
-            return result;
-        }
-        throw new Error(t("sender.noReceiptYetCheckTheMaterialListBeforeRetrying"));
+    // A durable per-session slot protects imports across panel closes and late replies.
+    // The receiver already writes <uuid>.result atomically, even for older versions.
+    const receiptFile = directory => path.join(directory,"surface-inflight.json");
+    const active = new Set();
+    const pendingError = () => Object.assign(new Error(t("sender.pending")), {code:"RECEIPT_PENDING"});
+    async function optional(file) {
+        try { return await readJson(file); }
+        catch (e) { if (e.code!=="ENOENT") throw e; return null; }
     }
-    return { send, discover, label, issue, application, route, compatibleMaps, selectTarget, accepts, assignment, libraryKey, identify, previewLease, preview, resources };
+    async function readReceipt(directory) {
+        const file = receiptFile(directory);
+        let record;
+        try { record = await optional(file); }
+        catch(error) {
+            // A crash can interrupt writing the reservation, before publishing the request.
+            if (!(error instanceof SyntaxError)) throw error;
+            const stat = await fs.stat(file);
+            return {directory,id:"incomplete",time:stat.mtimeMs,destination:path.basename(directory),
+                kind:"import",state:"unknown",result:null};
+        }
+        if (!record || active.has(record.id)) return null;
+        if (!/^[a-f0-9-]{36}$/.test(record.id)) throw pendingError();
+        const prefix = path.join(directory,record.id);
+        const result = await optional(prefix+".result");
+        let state;
+        if (result) state = !result.ok ? "failed" : result.choice ? "choice" : "done";
+        else {
+            const heartbeat = await optional(path.join(directory,"session.json"));
+            const busy = await fs.stat(prefix+".working").catch(e=>{if(e.code!=="ENOENT")throw e;});
+            const queued = await fs.stat(prefix+".request").catch(e=>{if(e.code!=="ENOENT")throw e;});
+            state = queued ? "queued" : busy ? "working" : "unknown";
+            if (Date.now()-record.time > 120000 && (!heartbeat || Date.now()/1000-heartbeat.updated>120))
+                state = "unknown";
+        }
+        return {...record,directory,state,result};
+    }
+    async function receipts() {
+        const root = path.join(process.env.LOCALAPPDATA,"EagleMaterialBridgeV2");
+        const entries = await fs.readdir(root,{withFileTypes:true}).catch(e=>{if(e.code==="ENOENT")return []; throw e;});
+        const rows = [];
+        for (const item of entries) {
+            if (!item.isDirectory() || !/^[a-f0-9]{32}$/.test(item.name)) continue;
+            const row = await readReceipt(path.join(root,item.name));
+            if (row) rows.push(row);
+        }
+        return rows.sort((a,b)=>b.time-a.time);
+    }
+    async function acknowledge(row) {
+        const fresh = await readReceipt(row.directory);
+        if (!fresh || fresh.id!==row.id || fresh.state!==row.state || ["working","queued"].includes(fresh.state))
+            throw pendingError();
+        // An abandoned request file must not execute after the user clears it.
+        if (fresh.id==="incomplete") {
+            if (fresh.time!==row.time || Date.now()-fresh.time<120000) throw pendingError();
+            await fs.unlink(receiptFile(row.directory));
+            return;
+        }
+        if (!fresh.result) {
+            if (Date.now()-fresh.time<120000) throw pendingError();
+            await fs.rm(path.join(row.directory,row.id+".request"),{force:true});
+            if (await optional(path.join(row.directory,row.id+".result"))) throw pendingError();
+        }
+        await finishReceipt(row.directory,row.id);
+    }
+    async function finishReceipt(directory,id) {
+        const receipt = receiptFile(directory);
+        if ((await optional(receipt))?.id!==id) throw pendingError();
+        await fs.unlink(receipt);
+        await fs.rm(path.join(directory,id+".result"),{force:true}).catch(()=>{});
+    }
+    async function exchange(prefix, payload) {
+        const directory = path.dirname(prefix), id = path.basename(prefix);
+        const tracked = payload.preview ? payload.step==="keep" : payload.resourceAction!=="scan";
+        let reserved = false, submitted = false;
+        active.add(id);
+        try {
+            if (tracked) {
+                const session = await readJson(path.join(directory,"session.json"));
+                const record = {id,time:Date.now(),destination:label(session),
+                    name:payload.name || "",kind:payload.preview ? "keep" : payload.resourceAction || "import"};
+                try { await fs.writeFile(receiptFile(directory),JSON.stringify(record),{flag:"wx"}); }
+                catch(e) { if(e.code==="EEXIST") throw pendingError(); throw e; }
+                reserved = true;
+            }
+            await fs.writeFile(prefix + ".pending", JSON.stringify(payload), { flag: "wx" });
+            await fs.rename(prefix + ".pending", prefix + ".request");
+            submitted = true;
+            const end = Date.now() + 120000;
+            while (Date.now() < end) {
+                const result = await optional(prefix + ".result");
+                if (!result) {
+                    if (Date.now() / 1000 > payload.expires) {
+                        try { await fs.unlink(prefix + ".request"); }
+                        catch (err) { if (err.code !== "ENOENT") throw err; await wait(300); continue; }
+                        submitted = false;
+                        throw new Error(t("sender.applicationIsBusyCloseModalDialogsOrTryAgainLater"));
+                    }
+                    await wait(payload.preview ? 80 : 250);
+                    continue;
+                }
+                if (tracked) await finishReceipt(directory,id);
+                else await fs.unlink(prefix+".result");
+                if (!result.ok) {
+                    const error = new Error(/^(preview|resources)\.\w+$/.test(result.error) ? t(result.error) : result.error);
+                    error.code = result.error;
+                    throw error;
+                }
+                return result;
+            }
+            if (tracked) throw pendingError();
+            throw new Error(t("sender.noReceiptYetCheckTheMaterialListBeforeRetrying"));
+        } finally {
+            active.delete(id);
+            if (!submitted && reserved) {
+                await fs.rm(prefix+".pending",{force:true});
+                await finishReceipt(directory,id);
+            }
+        }
+    }
+    return { send, receipts, acknowledge, discover, label, issue, application, route, compatibleMaps, selectTarget, accepts, assignment, libraryKey, identify, previewLease, preview, resources };
 })();
 if (typeof module !== "undefined") module.exports = EagleOctane;

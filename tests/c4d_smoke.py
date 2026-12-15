@@ -90,6 +90,159 @@ def check_displacement(engine, folder):
     print("PASS",engine,"displacement on/off, reuse, save and reopen")
 
 
+def check_disconnected(engine):
+    doc = c4d.documents.BaseDocument()
+    doc.GetActiveRenderData()[c4d.RDATA_RENDERENGINE] = engine
+    req = dict(name="Disconnected", engine=engine, source=dict(library="A", folder="edits"),
+               maps=dict(albedo=str(root/"eagle/logo.png"),displacement=str(root/"eagle/logo.png")),
+               options=dict(connectDisplacement=True))
+    for role in ("albedo","displacement"):
+        before = doc.GetMaterials()
+        send(doc,dict(req,action="copy"))
+        mat, = [m for m in doc.GetMaterials() if m not in before]
+        doc.SetActiveMaterial(mat)
+        assert not bridge["active_source"](mat)["edited"]
+        if engine == 1029525:
+            mat[getattr(c4d,bridge["SLOTS"][role])] = None
+        else:
+            graph = mat.GetNodeMaterialReference().GetGraph(maxon.Id("com.redshift3d.redshift4c4d.class.nodespace"))
+            if role == "albedo":
+                asset = "com.redshift3d.redshift4c4d.nodes.core.standardmaterial"
+                socket = ".base_color"
+            else:
+                asset = "com.redshift3d.redshift4c4d.node.output"
+                socket = ".displacement"
+            node, = maxon.GraphModelHelper.FindNodesByAssetId(graph, maxon.Id(asset), True)
+            port = node.GetInputs().FindChild(asset + socket)
+            with graph.BeginTransaction() as transaction:
+                port.RemoveConnections(maxon.PORT_DIR.INPUT,maxon.Wires(maxon.WIRE_MODE.ALL))
+                transaction.Commit()
+        assert bridge["active_source"](mat)["edited"]
+        assert send(doc,req)["choice"]["reason"] == "changed"
+        assert all(r["blocked"] for r in bridge["resource_command"](doc,dict(resourceAction="scan"))["materials"])
+    print("PASS",engine,"disconnected albedo and displacement protected")
+
+
+def check_rewired(engine):
+    doc = c4d.documents.BaseDocument()
+    doc.GetActiveRenderData()[c4d.RDATA_RENDERENGINE] = engine
+    req = dict(name="Rewired", engine=engine, source=dict(library="A", folder="wire"),
+               maps=dict(albedo=str(root/"eagle/logo.png")), options={})
+    send(doc,req)
+    mat = doc.GetFirstMaterial()
+    data = bridge["metadata"](mat)
+    def protected():
+        assert not bridge["intact_images"](mat,data)
+        assert send(doc,req)["choice"]["reason"] == "changed"
+        assert bridge["resource_command"](doc,dict(resourceAction="scan"))["materials"][0]["blocked"]
+    if engine == 1029525:
+        slot = c4d.OCT_MATERIAL_DIFFUSE_LINK
+        image = mat[slot]
+        adjust = bridge["make_shader"](mat,1029516,"Inline multiply")
+        adjust[c4d.MULTIPLY_TEXTURE1] = image
+        mat[slot] = adjust
+        assert send(doc,req)["action"] == "reused"
+        replacement = bridge["make_shader"](mat,bridge["IMAGE_TEXTURE"],"Untracked")
+        replacement[c4d.IMAGETEXTURE_FILE] = req["maps"]["albedo"]
+        adjust[c4d.MULTIPLY_TEXTURE1] = replacement
+        protected()
+        mat[slot] = replacement
+        protected()
+    else:
+        graph = mat.GetNodeMaterialReference().GetGraph(maxon.Id("com.redshift3d.redshift4c4d.class.nodespace"))
+        core = "com.redshift3d.redshift4c4d.nodes.core."
+        def input_port(asset, name):
+            node, = maxon.GraphModelHelper.FindNodesByAssetId(graph,maxon.Id(asset),True)
+            return node.GetInputs().FindChild(asset+"."+name)
+        def disconnect(port):
+            port.RemoveConnections(maxon.PORT_DIR.INPUT,maxon.Wires(maxon.WIRE_MODE.ALL))
+        port = input_port(core+"standardmaterial","base_color")
+        final = input_port("com.redshift3d.redshift4c4d.node.output","surface")
+        surface = final.GetConnections(maxon.PORT_DIR.INPUT)[0][0]
+        image = port.GetConnections(maxon.PORT_DIR.INPUT)[0][0]
+        with graph.BeginTransaction() as txn:
+            adjust = graph.AddChild("",maxon.Id(core+"rsmathmulvector"),maxon.DataDictionary())
+            adjust_input = adjust.GetInputs().FindChild(core+"rsmathmulvector.input1")
+            disconnect(port)
+            image.Connect(adjust_input)
+            adjust.GetOutputs().FindChild(core+"rsmathmulvector.out").Connect(port)
+            txn.Commit()
+        assert send(doc,req)["action"] == "reused"
+        with graph.BeginTransaction() as txn:
+            disconnect(final)
+            txn.Commit()
+        protected()
+        with graph.BeginTransaction() as txn:
+            surface.Connect(final)
+            disconnect(adjust_input)
+            replacement = graph.AddChild("",maxon.Id(core+"texturesampler"),maxon.DataDictionary())
+            replacement.GetOutputs().FindChild(core+"texturesampler.outcolor").Connect(adjust_input)
+            txn.Commit()
+        protected()
+    print("PASS",engine,"inline processing allowed, disconnected output or substituted source protected")
+
+
+def expect_rollback(doc, operation, fail_at=1):
+    # record_for is called after shader/graph changes, before metadata is written.
+    previous = {bridge["metadata"](m)["token"]:bridge["metadata"](m) for m in doc.GetMaterials()}
+    original = bridge["record_for"]
+    calls = 0
+    def fail(request,handles):
+        nonlocal calls
+        calls += 1
+        if calls == fail_at:
+            raise RuntimeError("after path write")
+        return original(request,handles)
+    bridge["record_for"] = fail
+    try:
+        operation()
+        assert False, "expected injected error"
+    except RuntimeError as exc:
+        assert str(exc) == "after path write", str(exc)
+    finally:
+        bridge["record_for"] = original
+    assert calls == fail_at and len(doc.GetMaterials()) == len(previous)
+    for mat in doc.GetMaterials():
+        after = bridge["metadata"](mat)
+        assert previous[after["token"]] == after and bridge["intact_images"](mat,after)
+
+
+def check_archive_guard(engine, folder):
+    doc = c4d.documents.BaseDocument()
+    doc.GetActiveRenderData()[c4d.RDATA_RENDERENGINE] = engine
+    doc.SetDocumentPath(folder)
+    directory = bridge["tex_dir"](folder)
+    content = (root/"eagle/logo.png").read_bytes()
+    digest = hashlib.sha256(content).hexdigest()
+    changes = []
+    for index in range(2):
+        maps = {"albedo":str(root/"eagle/logo.png")}
+        source = dict(library="A",folder=str(index))
+        send(doc,dict(name="Archive"+str(index),engine=engine,maps=maps,source=source,options={}))
+        data, = [bridge["metadata"](m) for m in doc.GetMaterials() if m.GetName()=="Archive"+str(index)]
+        file = directory/("color"+str(index)+".png")
+        file.write_bytes(content)
+        changes.append(dict(token=data["token"],maps=maps,source=source,archive={"albedo":file.name},
+                            archiveHashes={"albedo":digest}))
+    def apply():
+        return bridge["resource_command"](doc,dict(resourceAction="apply",root=folder,changes=changes))
+    # Same size, different content. Reject the entire batch before touching the first mat.
+    file.write_bytes(content[:-1]+bytes([content[-1]^1]))
+    try:
+        apply()
+        assert False, "accepted a changed archive"
+    except ValueError as exc:
+        assert str(exc)=="resources.changedCopy"
+    assert all(not bridge["metadata"](m).get("archive") for m in doc.GetMaterials())
+    file.write_bytes(content)
+    expect_rollback(doc,apply)
+    expect_rollback(doc,apply,2)
+    assert apply()["changed"] == 2
+    assert doc.DoUndo()
+    assert all(not bridge["metadata"](m).get("archive") for m in doc.GetMaterials())
+    print("PASS",engine,"reject tampered archive, rollback first and second writes, retry and undo")
+
+
 def check_links(engine, folder):
     doc = c4d.documents.BaseDocument()
     doc.GetActiveRenderData()[c4d.RDATA_RENDERENGINE] = engine
@@ -149,6 +302,8 @@ def check_resources(engine, folder):
     original.rename(moved)
     change = dict(token=row["token"], maps=dict(albedo=str(moved)), source=source, archive=None)
     apply = dict(resourceAction="apply", root=folder, changes=[change])
+    expect_rollback(doc,lambda:command(doc, apply))
+    print("PASS",engine,"relink rollback")
     assert command(doc, apply)["changed"] == 1
     row, = command(doc, scan)["materials"]
     assert row["maps"] == change["maps"] and not row["blocked"]
@@ -186,6 +341,8 @@ def check_variants(engine, folder):
     assert bridge["selected_bridge_material"](doc)[0] == mat
     data = bridge["metadata"](mat)
     request, _ = bridge["variant_plan"](folder, data, 1)
+    expect_rollback(doc,lambda:bridge["apply_variant"](doc,mat,data["token"],folder,request))
+    mat = doc.GetFirstMaterial()
     bridge["apply_variant"](doc, mat, data["token"], folder, request)
     proxy = bridge["metadata"](mat)
     assert bridge["bindings"](mat, proxy, proxy["maps"])
@@ -199,6 +356,9 @@ def check_variants(engine, folder):
     assert send(doc, req)["proxySize"] == 1
     assert "复用 2" in bridge["variant_plan"](folder, proxy, 1)[1]
     restore, _ = bridge["variant_plan"](folder, proxy, 0)
+    expect_rollback(doc,lambda:bridge["apply_variant"](doc,mat,proxy["token"],folder,restore))
+    print("PASS",engine,"resize and restore rollback")
+    mat = doc.GetFirstMaterial()
     bridge["apply_variant"](doc, mat, proxy["token"], folder, restore)
     original = bridge["metadata"](mat)
     assert not original.get("archive") and bridge["bindings"](mat, original, original["maps"])
@@ -274,6 +434,8 @@ def check_slots(engine, folder):
     assert side[c4d.TEXTURETAG_RESTRICTION] == "Side"
     data = bridge["metadata"](clone)
     assert data["local"] and bridge["intact_images"](clone, data)
+    assert bridge["active_source"](clone)["local"]
+    assert send(doc,req)["localSkipped"]
     assert bridge["match_material"](req, doc.GetMaterials(), clone)[1] == mat
     rebuild()
     index = bridge["scene_materials"](control).index(mat) + 1
@@ -377,13 +539,34 @@ def check_preview(engine, with_tag):
     if with_tag:
         assert tag[c4d.TEXTURETAG_MATERIAL] == old
         assert tag.GetNext() == trial.tag
-        with tempfile.TemporaryDirectory() as temp:
-            snapshot = str(Path(temp) / "mid-preview.c4d")
-            assert c4d.documents.SaveDocument(doc, snapshot, c4d.SAVEDOCUMENTFLAGS_DONTADDTORECENTLIST, c4d.FORMAT_C4DEXPORT)
-            opened = c4d.documents.LoadDocument(snapshot, c4d.SCENEFILTER_OBJECTS | c4d.SCENEFILTER_MATERIALS)
-            tags = [t for t in opened.GetFirstObject().GetTags() if t.CheckType(c4d.Ttexture)]
-            assert len(tags) == 2 and tags[0][c4d.TEXTURETAG_MATERIAL].GetName() == old.GetName()
-            assert tags[1][c4d.TEXTURETAG_MATERIAL].GetName().startswith("[SB Preview]")
+    with tempfile.TemporaryDirectory() as temp:
+        snapshot = str(Path(temp) / "mid-preview.c4d")
+        assert c4d.documents.SaveDocument(doc, snapshot, c4d.SAVEDOCUMENTFLAGS_DONTADDTORECENTLIST, c4d.FORMAT_C4DEXPORT)
+        opened = c4d.documents.LoadDocument(snapshot, c4d.SCENEFILTER_OBJECTS | c4d.SCENEFILTER_MATERIALS)
+        tags = [t for t in opened.GetFirstObject().GetTags() if t.CheckType(c4d.Ttexture)]
+        assert len(tags) == 1+int(with_tag)
+        saved_mat = tags[-1][c4d.TEXTURETAG_MATERIAL]
+        assert not bridge["metadata"](saved_mat)
+        command = bridge["resource_command"]
+        scan = dict(resourceAction="scan")
+        report = command(opened,scan)
+        row, = report["savedTrials"]
+        recover = dict(row,resourceAction="recover",root=report["root"])
+        try:
+            command(opened,dict(recover,trialId="invalid"))
+            assert False
+        except ValueError:
+            pass
+        assert command(opened,recover)["changed"] == 1
+        assert bridge["metadata"](saved_mat)["local"]
+        assert not command(opened,scan)["savedTrials"]
+        remaining = [t for t in opened.GetFirstObject().GetTags() if t.CheckType(c4d.Ttexture)]
+        assert len(remaining)==int(with_tag)
+        if with_tag:
+            assert remaining[0][c4d.TEXTURETAG_MATERIAL].GetName() == old.GetName()
+        assert opened.DoUndo()
+        assert command(opened,scan)["savedTrials"] == [row]
+        print("PASS saved preview recovery and undo",engine,with_tag)
     for i in range(4):
         trial.step(dict(req,step="show",name=str(i)))
         assert len(doc.GetMaterials()) == 2
@@ -398,6 +581,23 @@ def check_preview(engine, with_tag):
         assert trial.intact()
     assert trial.cancel() and original()
     assert len(doc.GetMaterials()) == 1
+    trial = bridge["MaterialPreview"](doc,req)
+    trial.step(req)
+    controller = bridge["ensure_controller"]
+    def crash(*args):
+        controller(*args)
+        raise RuntimeError("injected keep failure")
+    bridge["ensure_controller"] = crash
+    try:
+        trial.step(dict(req,step="keep"))
+        assert False
+    except ValueError as error:
+        assert str(error) == "preview.keepFailed"
+    finally:
+        bridge["ensure_controller"] = controller
+    assert original() and len(doc.GetMaterials()) == 1 and not bridge["controller_for"](obj)
+    print("PASS keep failure rollback",engine,with_tag)
+    req["applyTo"] = target(doc)[0]
     trial = bridge["MaterialPreview"](doc,req)
     trial.step(req)
     trial.step(dict(req,step="keep"))
@@ -417,18 +617,50 @@ def check_preview(engine, with_tag):
     doc.SetActiveObject(other)
     assert trial.cancel() and original()
     assert other_tag[c4d.TEXTURETAG_MATERIAL] == trial.mat and len(doc.GetMaterials()) == 2
+    doc.SetActiveObject(obj)
+    req["applyTo"] = target(doc)[0]
+    for inject in (True,False):
+        trial = bridge["MaterialPreview"](doc,req)
+        trial.step(req)
+        other_tag[c4d.TEXTURETAG_MATERIAL] = trial.mat
+        shared = trial.mat
+        shared_token = bridge["trial_record"](shared)["token"]
+        if inject:
+            bridge["ensure_controller"] = crash
+            try:
+                trial.step(dict(req,step="keep"))
+                assert False
+            except ValueError as error:
+                assert str(error) == "preview.keepFailed"
+            finally:
+                bridge["ensure_controller"] = controller
+        else:
+            trial.step(dict(req,step="keep"))
+            assert not bridge["metadata"](shared).get("local")
+            assert doc.DoUndo()
+        assert original() and not bridge["controller_for"](obj)
+        # C4D can replace wrappers on undo. Check the actual slot and persistent identity.
+        shared = other.GetTag(c4d.Ttexture)[c4d.TEXTURETAG_MATERIAL]
+        assert shared and shared.GetDocument() == doc and bridge["metadata"](shared)["token"] == shared_token
+        assert shared.GetName() == "Steel" and bridge["metadata"](shared)["local"]
+        assert bridge["intact_images"](shared,bridge["metadata"](shared))
+        req["applyTo"] = target(doc)[0]
+    print("PASS shared preview undo and failure retain other slot",engine,with_tag)
     print("PASS preview",engine,with_tag,"5 switches, compare, failure, restore, keep, undo, shared")
 
 
 for renderer in (1036219, 1029525):
     if c4d.plugins.FindPlugin(renderer, c4d.PLUGINTYPE_ANY):
         check(renderer)
+        check_disconnected(renderer)
+        check_rewired(renderer)
         check_preview(renderer, True)
         check_preview(renderer, False)
         with tempfile.TemporaryDirectory() as folder:
             check_links(renderer, folder)
             check_displacement(renderer, folder)
             check_resources(renderer, folder)
+            check_archive_guard(renderer, folder)
             check_variants(renderer, folder)
             check_auto_tags(renderer, folder)
             check_slots(renderer, folder)

@@ -114,3 +114,48 @@ test("Blender preview protects unknown, unchanged and newer extensions", async t
     await assert.rejects(fs.stat(backupRoot()),{code:"ENOENT"});
     assert.equal(await fs.readFile(script,"utf8"),"# user modifications");
 });
+
+test("official tag resource updates switch with the receiver, preserve user files and support full restore", async t=>{
+    const {dir,plugin,app,preview}=await receiverFixture(t);
+    const fresh=await preview();
+    await install(fresh,plugin);
+    const bundle=path.join(path.dirname(dir),"future");
+    await fs.cp(path.join(plugin,"packages"),path.join(bundle,"packages"),{recursive:true});
+    const file=path.join("res","description","Tsurfacebridge.res");
+    const old=await fs.readFile(path.join(fresh.tree,file));
+    await fs.appendFile(path.join(bundle,"packages",file),"\n// next version\n");
+    const script=path.join(bundle,"packages","EagleOctane.pyp");
+    const original=await fs.readFile(script,"utf8");
+    await fs.writeFile(script,original.replace(/^RECEIVER_VERSION = ".*"/m,'RECEIVER_VERSION = "2.0.0"'));
+    await fs.writeFile(path.join(fresh.tree,"custom.txt"),"keep");
+    const plan=await planInstall(app,dir,bundle);
+    assert.equal(plan.status,"update");
+    assert.ok(plan.resources[0].replace);
+    const saved=await install(plan,bundle);
+    assert.equal(await installationStatus(app,dir,bundle),"current");
+    assert.equal((await preview()).status,"newer");
+    assert.equal(await fs.readFile(path.join(fresh.tree,"custom.txt"),"utf8"),"keep");
+    assert.deepEqual(await fs.readFile(path.join(saved,"EagleOctane",file)),old);
+    await fs.rename(fresh.tree,path.join(path.dirname(dir),"aside"));
+    await fs.cp(path.join(saved,"EagleOctane"),fresh.tree,{recursive:true});
+    assert.equal((await preview()).status,"current");
+    const stale=await planInstall(app,dir,bundle);
+    await fs.appendFile(path.join(fresh.tree,file),"\nuser modified");
+    await assert.rejects(install(stale,bundle));
+    assert.equal(await installationStatus(app,dir,bundle),"conflict");
+});
+
+test("failure activating staged receiver restores the original tree", async t=>{
+    const {preview,plugin}=await receiverFixture(t);
+    const fresh=await preview();
+    await install(fresh,plugin);
+    await fs.writeFile(fresh.target,"PLUGIN_ID = 1074746\n# previous");
+    const old=await preview();
+    const rename=fs.rename;
+    t.mock.method(fs,"rename",async(a,b)=>{
+        if (path.basename(a)==="next") throw new Error("injected failure");
+        return rename(a,b);
+    });
+    await assert.rejects(install(old,plugin),/injected failure/);
+    assert.equal((await preview()).original,old.original);
+});

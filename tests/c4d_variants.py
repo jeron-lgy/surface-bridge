@@ -69,6 +69,84 @@ class FileWorker(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     prepare([mat],root,req)
 
+    def test_shared_file_is_hashed_once_but_checked_for_each_role(self):
+        verify = bridge["verify_archive"]
+        with tempfile.TemporaryDirectory() as root:
+            file = Path(root)/"orm.png"
+            file.write_bytes(b"orm")
+            digest = bridge["file_hash"](file)
+            files = dict(roughness=file, metallic=file)
+            hashes = dict.fromkeys(files, digest)
+            cache = {}
+            counter = MagicMock(wraps=bridge["file_hash"])
+            with patch.dict(verify.__globals__, file_hash=counter):
+                self.assertEqual(verify(files, hashes, cache), {file:digest})
+                with self.assertRaisesRegex(ValueError, "resources.changedCopy"):
+                    verify(files, dict(hashes, metallic="0"*64), cache)
+            counter.assert_called_once_with(file)
+
+    def test_archive_replaced_after_preflight_stops_before_write(self):
+        prepare = bridge["prepare_resources"]
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy), tempfile.TemporaryDirectory() as root:
+                digest = bridge["hashlib"].sha256(b"good").hexdigest()
+                name = "sb_" + digest + ".png" if legacy else "color.png"
+                file = bridge["tex_dir"](root)/name
+                file.write_bytes(b"good")
+                data = dict(token="a", source=dict(folder="f"), engine=1, options={}, maps=dict(albedo="color.png"))
+                change = dict(token="a", source=data["source"], maps=data["maps"], archive=dict(albedo=name),
+                              archiveHashes=None if legacy else dict(albedo=digest))
+                doc, mat = MagicMock(), MagicMock()
+                doc.GetDocumentPath.return_value = root
+                with patch.dict(prepare.__globals__, metadata=lambda _:data, bindings=lambda *_:(None, [])), \
+                        patch.dict(sys.modules, maxon=MagicMock()):
+                    request = dict(root=root, changes=[change])
+                    _, prepared = prepare([mat], root, request)[0]
+                    file.write_bytes(b"replaced")
+                    with self.assertRaisesRegex(ValueError, "resources.changedCopy"):
+                        bridge["update_images"](doc, mat, prepared)
+                    doc.AddUndo.assert_not_called()
+                    with self.assertRaisesRegex(ValueError, "resources.changedCopy"):
+                        prepare([mat], root, request)
+
+    def test_variant_replaced_during_final_binding_check(self):
+        apply = bridge["apply_variant"]
+        with tempfile.TemporaryDirectory() as root:
+            file = bridge["tex_dir"](root)/"rock_1K.png"
+            file.write_bytes(b"good")
+            req = dict(maps=dict(albedo="rock.png"), archive=dict(albedo=file.name),
+                       archiveHashes=dict(albedo=bridge["file_hash"](file)))
+            doc = MagicMock()
+            doc.GetDocumentPath.return_value = root
+            def bindings(*args):
+                if doc.StartUndo.called:
+                    file.write_bytes(b"changed")
+                return None, []
+            with patch.dict(apply.__globals__, metadata=lambda _:dict(token="a"), bindings=bindings), \
+                    patch.dict(sys.modules, maxon=MagicMock()):
+                with self.assertRaisesRegex(ValueError, "resources.changedCopy"):
+                    apply(doc, MagicMock(), "a", root, req)
+            doc.EndUndo.assert_called_once()
+            doc.AddUndo.assert_not_called()
+            doc.DoUndo.assert_not_called()
+
+    def test_undo_failure_never_retries_or_undoes_a_previous_edit(self):
+        doc = MagicMock()
+        doc.StartUndo.return_value = False
+        with self.assertRaisesRegex(RuntimeError, "无法开始"):
+            with bridge["ImportUndo"](doc):
+                self.fail("write started without undo")
+        doc.EndUndo.assert_not_called()
+        doc.DoUndo.assert_not_called()
+        doc.StartUndo.return_value = True
+        doc.DoUndo.return_value = False
+        with self.assertRaisesRegex(RuntimeError, "自动撤销失败"):
+            with bridge["ImportUndo"](doc) as undo:
+                undo.AddUndo(mock.UNDOTYPE_CHANGE, MagicMock())
+                raise ValueError("write failed")
+        doc.EndUndo.assert_called_once()
+        doc.DoUndo.assert_called_once()
+
     def test_import_rollback_only_after_own_record(self):
         run = bridge["import_material"]
         for stage in ("insert","record","controller","update","success"):

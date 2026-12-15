@@ -1,4 +1,5 @@
 """Validate the Eagle source directory or a final .eagleplugin (Python 3.11+)."""
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -28,11 +29,17 @@ def validate(plugin):
     expected.update({"locale.js", "resources.js", "picker.js"})
     res = ROOT / "c4d/EagleOctane/res"
     require((res / "description/Tsurfacebridge.res").is_file(), "Missing C4D tag resource")
+    registry = "packages/c4d-resources.json"
+    expected.add(registry)
+    history = json.loads((plugin / registry).read_text(encoding="utf8"))
+    hashes = {}
     for file in res.rglob("*"):
         if file.is_file():
             name = "packages/res/" + file.relative_to(res).as_posix()
             expected.add(name)
             require((plugin / name).read_bytes() == file.read_bytes(), "C4D resource mismatch " + name)
+            hashes[file.relative_to(res).as_posix()] = hashlib.sha256(file.read_text(encoding="utf8").encode()).hexdigest()
+    require(history.get(manifest["version"]) == hashes, "Versioned C4D resource hashes missing or stale")
     languages = manifest["languages"]
     require(manifest["fallbackLanguage"] in languages, "Missing fallback language")
     locale_keys = None
