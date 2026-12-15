@@ -71,7 +71,17 @@ async function syncTheme(theme) {
     document.documentElement.dataset.theme = name === "AUTO"
         ? (await eagle.app.isDarkColors() ? "DARK" : "LIGHT") : name;
 }
-eagle.onPluginCreate(plugin => { pluginPath = plugin.path; SurfaceLocale.apply(document, plugin.path); return syncTheme(); });
+let installedVersion;
+eagle.onPluginCreate(plugin => {
+    pluginPath = plugin.path;
+    SurfaceLocale.apply(document, plugin.path);
+    try {
+        const manifest = require("path").join(plugin.path,"manifest.json");
+        installedVersion = JSON.parse(require("fs").readFileSync(manifest,"utf8")).version;
+        el("release-version").textContent = "Surface Bridge " + installedVersion;
+    } catch { /* Version lookup must not prevent material imports. */ }
+    return syncTheme();
+});
 eagle.onThemeChanged(syncTheme);
 el("close").onclick = () => window.close();
 
@@ -1112,6 +1122,35 @@ async function openSettings() {
     await refreshReceivers(true);
     if (receiverDialog.open && !receiverTimer) receiverTimer = setInterval(() => refreshReceivers(false), 3000);
 }
+// Only contact GitHub on an explicit click. Never execute or open URLs from the response.
+const releasesPage = "https://github.com/jeron-lgy/surface-bridge/releases";
+const releaseStatus = el("release-status");
+el("open-releases").onclick = async () => {
+    try { await eagle.shell.openExternal(releasesPage); }
+    catch { releaseStatus.textContent = releasesPage; }
+};
+el("check-release").onclick = async () => {
+    const button = el("check-release");
+    if (button.disabled) return;
+    button.disabled = true;
+    releaseStatus.textContent = t("release.checking");
+    try {
+        const response = await fetch("https://api.github.com/repos/jeron-lgy/surface-bridge/releases/latest", {
+            signal:AbortSignal.timeout(10000), credentials:"omit", referrerPolicy:"no-referrer", cache:"no-store"
+        });
+        if (!response.ok) throw new Error();
+        const {tag_name} = await response.json();
+        const version = /^v?(\d+\.\d+\.\d+)$/.exec(tag_name)?.[1];
+        if (!version || !installedVersion) throw new Error();
+        const order = version.localeCompare(installedVersion, "en", {numeric:true});
+        releaseStatus.textContent = t(order > 0 ? "release.available" :
+            order < 0 ? "release.ahead" : "release.current", {version});
+    } catch {
+        releaseStatus.textContent = t("release.failed");
+    } finally {
+        button.disabled = false;
+    }
+};
 el("manage").onclick = openSettings;
 el("refresh").onclick = () => refreshReceivers(true);
 el("dismiss").onclick = () => receiverDialog.close();

@@ -144,6 +144,15 @@
     "repositoriesUnavailable": "Could not read Blender repositories. Refresh the receiver list and try again.",
     "backupFailed": "Backup failed. Update stopped. {{reason}}"
   },
+  "release": {
+    "check": "Check for updates",
+    "open": "GitHub releases & downloads",
+    "checking": "Checking GitHub…",
+    "available": "Version {{version}} is available. See GitHub for details and downloads.",
+    "current": "You’re up to date.",
+    "ahead": "This version is newer than the latest GitHub release ({{version}}).",
+    "failed": "Could not check for updates. View the releases on GitHub."
+  },
   "ui": {
     "settingsAndReceivers": "Settings and receivers",
     "sendMaterial": "Send material",

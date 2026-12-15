@@ -144,6 +144,15 @@
     "repositoriesUnavailable": "无法读取 Blender 仓库列表，请重新检测后再试。",
     "backupFailed": "备份失败，已停止更新。{{reason}}"
   },
+  "release": {
+    "check": "检查更新",
+    "open": "GitHub 更新日志与下载",
+    "checking": "正在查询 GitHub…",
+    "available": "发现新版本 {{version}}，请前往 GitHub 查看更新并下载。",
+    "current": "已是最新版本。",
+    "ahead": "当前版本高于 GitHub 最新发布版本 {{version}}。",
+    "failed": "无法检查更新，请直接查看 GitHub 发布页。"
+  },
   "ui": {
     "settingsAndReceivers": "设置与接收端",
     "sendMaterial": "发送材质",
