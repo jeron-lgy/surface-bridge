@@ -1,0 +1,4 @@
+enum
+{
+    IDS_SURFACE_BRIDGE = 10000
+};

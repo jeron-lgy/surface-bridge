@@ -1,7 +1,7 @@
 {
   "id": "e885d998-7a93-46b4-a386-1d4856284b4b",
   "name": "{{manifest.name}}",
-  "version": "0.6.2",
+  "version": "1.5.1",
   "description": "{{manifest.description}}",
   "platform": "win",
   "arch": "all",

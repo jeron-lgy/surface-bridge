@@ -56,7 +56,8 @@ const TextureMaps = (() => {
         // Some Poliigon sets append the workflow after the channel and size.
         stem = stem.replace(/((?:^|[._ -])(?:col|color|diff|alb|nrm|nor|normal|refl|roughness|rough|gloss|disp|bump|ao)(?:16)?[._ -](?:\d+k|\d{3,5}))[._ -]+(?:metalness|specular)(?:workflow)?$/i, "$1");
         const raw = wordsOf(stem);
-        if (raw.some(t => /^(preview|thumbnail|thumb|swatch|renderball|预览|缩略|效果图)/.test(t))) return {preview:true};
+        if (raw.some(t => /^(preview|thumbnail|thumb|swatch|renderball|预览|缩略|效果图)/.test(t)) ||
+            /(?:^|[._ -])sphere[._ -]front$/i.test(stem)) return {preview:true};
         if (!extensions.test(extension)) return {reason:t("matching.unsupportedFileType")};
         if (mismatch) return {reason:t("matching.assetIdDiffersFromTheFolder")};
         if (!item.filePath) return {reason:t("matching.originalFilePathUnavailable")};
@@ -89,6 +90,36 @@ const TextureMaps = (() => {
         return items.filter(item=>!item.isDeleted).map(item=>({item,...classify(folder,item)}));
     }
 
+    // A pixel count is more reliable than a filename hint. Don't interpret
+    // arbitrary numbers in asset IDs as texture sizes.
+    function resolution(name) {
+        const token = String(name).match(/(?:^|[. _-])(?:(1|2|4|8|16|32)k|(512|1024|2048|4096|8192|16384|32768)(?:px)?)(?=$|[. _-])/i);
+        return token ? (Number(token[1]) * 1024 || Number(token[2])) : 0;
+    }
+    function resolutionGroups(rows) {
+        const groups = new Map();
+        for (const row of rows) {
+            if (!row.role && row.reason !== t("matching.unrecognizedFilename")) continue;
+            const item = row.item;
+            const hint = resolution(item.name) || row.folderSize || 0;
+            const pixels = Math.max(Number(item.width) || 0, Number(item.height) || 0);
+            const size = pixels || hint;
+            if (!groups.has(size)) groups.set(size, {size, rows:[], mismatch:false});
+            const group = groups.get(size);
+            group.rows.push(row);
+            if (hint && pixels && hint !== pixels) group.mismatch = true;
+        }
+        const choices = [...groups.values()].filter(g => g.rows.some(r => r.role));
+        const all = new Set();
+        for (const group of choices) {
+            group.roles = Object.keys(build(group.rows).maps);
+            group.roles.forEach(role => all.add(role));
+        }
+        for (const group of choices) {
+            group.missing = [...all].filter(role => !group.roles.includes(role));
+        }
+        return choices.sort((a,b) => b.size - a.size);
+    }
     function build(rows, accepts = () => true) {
         const unused = new Map();
         const operation = role => role === "normalDX" ? "flipY" :
@@ -127,6 +158,6 @@ const TextureMaps = (() => {
         }
         return {maps, options, conflicts:[...conflicts], unused};
     }
-    return {definitions, classify, analyse, build, extensions};
+    return {definitions, classify, analyse, build, extensions, resolution, resolutionGroups};
 })();
 if (typeof module !== "undefined") module.exports = TextureMaps;

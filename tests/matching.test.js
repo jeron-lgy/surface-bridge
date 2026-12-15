@@ -1,6 +1,29 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {classify, analyse, build} = require("../eagle/matching");
+const {resolutionGroups, resolution} = require("../eagle/matching");
+
+test("choose a complete resolution before resolving duplicates, including disjoint roles", () => {
+    const analyseSizes = names => resolutionGroups(analyse({name:"Steel"}, names.map(item)));
+    const [hi, lo] = analyseSizes(["Steel_basecolor_2K","Steel_basecolor_4K",
+        "Steel_roughness_2K","Steel_roughness_4K","Steel_normal_4K","Steel_preview_1K"]);
+    assert.deepEqual([hi.size,lo.size], [4096,2048]);
+    assert.deepEqual(hi.missing, []);
+    assert.deepEqual(lo.missing, ["normal"]);
+    assert.deepEqual(build(hi.rows).conflicts, []);
+    assert.equal(analyseSizes(["Steel_basecolor_2K","Steel_normal_4K"]).length, 2);
+    assert.equal(analyseSizes(["Steel_basecolor","Steel_normal"]).length, 1);
+    assert.equal(resolution("Steel_A0042_16bit"),0);
+    assert.equal(resolution("Steel_8K-JPG"),8192);
+});
+test("actual dimensions outrank hints and size folders can supply missing metadata", () => {
+    const rows = analyse({name:"Steel"}, [{...item("Steel_basecolor_4K"),width:1024,height:2048},item("Steel_ORM")]);
+    rows[1].folderSize = 2048;
+    const [group] = resolutionGroups(rows);
+    assert.equal(group.mismatch, true);
+    assert.equal(group.size,2048);
+    assert.deepEqual(group.roles,["albedo","ao","roughness","metallic"]);
+});
 
 const folder = {name:"GSG_MC044_A007_EmbossedMetals"};
 const item = name => ({name, ext:"tif", filePath:"C:/maps/" + name + ".tif"});

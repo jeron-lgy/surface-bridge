@@ -2,10 +2,27 @@
 <html lang="zh-CN" data-theme="DARK">
 <head><meta charset="utf-8"><title>Surface Bridge</title><link rel="stylesheet" href="panel.css"></head>
 <body>
-<nav><strong>Surface Bridge</strong><button id="manage" data-i18n="ui.settingsAndReceivers">设置与接收端</button></nav>
+<nav><strong>Surface Bridge</strong><button id="pick-open" data-i18n="picker.open">连续试材</button><button id="manage" data-i18n="ui.settingsAndReceivers">设置与接收端</button></nav>
 <main>
   <header><span id="indicator" aria-hidden="true"></span><div><h1 id="status" role="status" data-i18n="ui.sendMaterial">发送材质</h1><p id="name"></p></div></header>
   <p id="message" role="status"></p>
+  <p id="notice" role="status" hidden></p>
+  <section id="picker" hidden>
+    <div id="pick-tools">
+      <input id="pick-search" type="search" data-i18n-placeholder="ui.searchFolders" placeholder="搜索文件夹名称或编号">
+      <button id="pick-only" aria-pressed="false"></button>
+      <button id="pick-clear" data-i18n="picker.clear"></button>
+    </div>
+    <div id="pick-grid"></div>
+  </section>
+  <button id="try-start" class="primary" hidden></button>
+  <section id="try-list" hidden></section>
+  <section id="sizes" hidden></section>
+  <section id="repeat" hidden>
+    <p id="repeat-info"></p>
+    <button id="repeat-existing" class="primary"></button>
+    <button id="repeat-copy" data-i18n="linked.copy"></button>
+  </section>
   <section id="targets" hidden><label for="target-project" data-i18n="ui.destinationProject">目标工程</label><select id="target-project"></select>
   <button id="once" data-i18n="ui.justOnce">仅此一次</button><button id="always" data-i18n="ui.alwaysUseThisApp">总是使用此应用</button></section>
   <section id="chooser" hidden><label for="filter" data-i18n="ui.subfolders">子文件夹</label><input id="filter" type="search" data-i18n-placeholder="ui.searchFolders" placeholder="搜索文件夹名称或编号"><div id="folders"></div></section>
@@ -13,12 +30,61 @@
   <details id="omitted" hidden><summary></summary><ul></ul></details>
 </main>
 <footer><button id="back" hidden data-i18n="ui.parentFolder">返回上级</button><button id="read-again" data-i18n="ui.readSelection">读取当前选择</button><button id="manual" hidden data-i18n="ui.browseFolders">浏览目录</button><button id="use-parent" hidden data-i18n="ui.useTexturesFromThisFolder">读取当前目录的贴图</button><button id="close" data-i18n="ui.close">关闭</button><button id="submit" class="primary" hidden data-i18n="ui.sendMaterial">发送材质</button></footer>
+<footer id="try-actions" hidden>
+  <button id="try-prev" data-i18n="preview.back"></button>
+  <button id="try-next" data-i18n="preview.next"></button>
+  <button id="try-compare" aria-pressed="false"></button>
+  <button id="try-cancel" data-i18n="preview.restore"></button>
+  <button id="try-keep" class="primary" data-i18n="preview.keep"></button>
+</footer>
+<footer id="pick-actions" hidden>
+  <label><input type="checkbox" id="pick-default"><span data-i18n="picker.first"></span></label>
+  <button id="pick-send" data-i18n="picker.single"></button>
+  <button id="pick-start" class="primary" data-i18n="picker.start"></button>
+</footer>
 <dialog id="receivers" aria-labelledby="receiver-title">
   <header><h1 id="receiver-title" data-i18n="ui.settingsAndReceivers">设置与接收端</h1><button id="dismiss" data-i18n="ui.back">返回</button></header>
   <label for="default-app" data-i18n="ui.defaultDestination">默认发送目标</label><select id="default-app"></select>
   <section><h2 data-i18n="ui.onlineProjects">在线工程</h2><div id="live" aria-live="polite"></div></section>
+  <section id="apply-settings">
+    <label for="repeat-mode" data-i18n="linked.mode"></label>
+    <select id="repeat-mode">
+      <option value="auto" data-i18n="linked.auto"></option>
+      <option value="ask" data-i18n="linked.ask"></option>
+      <option value="copy" data-i18n="linked.alwaysCopy"></option>
+    </select>
+    <h2 data-i18n="upgrade.action"></h2>
+    <label><input type="checkbox" id="apply-c4d"><span data-i18n="upgrade.c4d"></span></label>
+    <label><input type="checkbox" id="apply-blender"><span data-i18n="upgrade.blender"></span></label>
+    <small data-i18n="upgrade.applyHelp"></small>
+    <small data-i18n="linked.locateHelp"></small>
+    <h2 data-i18n="upgrade.materialSettings"></h2>
+    <label><input type="checkbox" id="connect-displacement"><span data-i18n="upgrade.connectDisplacement"></span></label>
+    <small data-i18n="upgrade.displacementHelp"></small>
+    <p id="locate-result" role="status"></p>
+  </section>
   <section><h2 data-i18n="ui.installReceivers">安装接收插件</h2><div id="installed"></div></section>
-  <footer><button class="primary" id="batch" disabled data-i18n="ui.installSelectedVersions">安装所选版本</button><p id="install-result" role="status"></p><small id="checked" role="status"></small><button id="refresh" data-i18n="ui.refresh">重新检测</button></footer>
+  <div id="install-result" role="status"></div>
+  <footer><button class="primary" id="batch" disabled data-i18n="ui.previewInstall">查看安装计划</button><button id="backups" hidden data-i18n="ui.openBackups">打开备份位置</button><small id="checked" role="status"></small><button id="refresh" data-i18n="ui.refresh">重新检测</button></footer>
 </dialog>
-<script src="locale.js"></script><script src="matching.js"></script><script src="sender.js"></script><script src="grid.js"></script><script src="receivers.js"></script><script src="plugin.js"></script>
+<dialog id="install-plan" aria-labelledby="plan-title">
+  <h1 id="plan-title" data-i18n="ui.previewInstall">查看安装计划</h1>
+  <p id="plan-summary"></p>
+  <div id="plan-items"></div>
+  <form method="dialog"><footer><button value="cancel" autofocus data-i18n="ui.cancel">取消</button><button id="confirm-plan" class="primary" value="confirm"></button></footer></form>
+</dialog>
+<dialog id="resource-dialog" aria-labelledby="resource-title">
+  <header><h1 id="resource-title" data-i18n="resources.title"></h1><button id="resource-close" data-i18n="ui.close"></button></header>
+  <small id="resource-destination"></small>
+  <p id="resource-summary" role="status"></p>
+  <div id="resource-list"></div>
+  <small id="resource-info"></small>
+  <footer>
+    <button id="resource-scan" data-i18n="resources.scan"></button>
+    <button id="resource-repair" data-i18n="resources.repair"></button>
+    <button id="resource-archive" data-i18n="resources.archive"></button>
+    <button id="resource-confirm" class="primary" hidden></button>
+  </footer>
+</dialog>
+<script src="locale.js"></script><script src="matching.js"></script><script src="sender.js"></script><script src="grid.js"></script><script src="receivers.js"></script><script src="resources.js"></script><script src="picker.js"></script><script src="plugin.js"></script>
 </body></html>

@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "eagle_material_bridge"
-version = "0.1.2"
+version = "0.5.0"
 name = "Eagle Material Bridge"
 tagline = "Receive Eagle texture sets as Principled materials"
 maintainer = "Eagle Material Bridge contributors"

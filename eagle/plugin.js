@@ -2,9 +2,69 @@
 const t = SurfaceLocale.t;
 const el = id => document.getElementById(id);
 const labels = TextureMaps.definitions;
-let folders = [], rows = [], busy = false;
+let folders = [], rows = [], busy = false, chosenSize = "";
 let pluginPath, offeredFolders = [];
+let sourceLibrary = "";
+const repeatPreference = "surfaceBridge.repeat";
+const libraryKey = () => EagleOctane.libraryKey(eagle.library?.path);
 const current = () => folders.at(-1);
+let pickScope = null;
+const picker = createMaterialPicker(document,()=>localStorage,t,materialCover,choices=>{
+    pickScope.initial = choices;
+    return startTrial(choices);
+},folder=>{
+    pickScope.initial = [folder];
+    return openFolder(folder);
+});
+
+// Some Eagle versions omit coverId from the folder objects returned to plugins.
+// Read the local folder tree once per run and keep only the ID pairs.
+let coverIndex;
+async function assignedCover(folder, rows) {
+    let id = folder.coverId;
+    if (id === undefined && eagle.item.getById) {
+        coverIndex ??= libraryFolders().then(roots=>{
+            const ids = new Map();
+            function visit(f) {
+                if (f.coverId) ids.set(f.id,f.coverId);
+                for (const child of f.children || []) visit(child);
+            }
+            roots.forEach(visit);
+            return ids;
+        }).catch(()=>new Map());
+        id = (await coverIndex).get(folder.id);
+    }
+    if (!id || sourceLibrary !== libraryKey()) return null;
+    const item = rows?.find(r=>r.item.id===id)?.item || await eagle.item.getById(id);
+    if (!item || item.isDeleted || item.id !== id) return null;
+    const original = /^(png|jpe?g|webp|gif|avif|bmp)$/i.test(item.ext) && item.filePath;
+    for (const file of [item.thumbnailPath,original]) {
+        if (!file || !require("path").isAbsolute(file)) continue;
+        try {
+            if ((await require("fs").promises.stat(file)).isFile())
+                return require("url").pathToFileURL(file).href;
+        } catch { /* A custom cover may have lost its thumbnail. */ }
+    }
+    return null;
+}
+
+async function materialCover(folder, rows) {
+    const library = sourceLibrary;
+    if (library !== libraryKey()) return null;
+    const cover = await assignedCover(folder,rows).catch(()=>null);
+    if (library !== libraryKey() || library !== sourceLibrary) return null;
+    if (cover) return cover;
+    rows ??= (await folderRows(folder)).rows;
+    if (library !== libraryKey() || library !== sourceLibrary) return null;
+    const preview = rows.find(row=>row.preview)?.item;
+    return thumbnailUrl(preview,rows.find(row=>row.role === "albedo")?.item);
+}
+
+function thumbnailUrl(preview, fallback) {
+    const thumb = preview?.thumbnailPath || (/^(png|jpe?g|webp)$/i.test(preview?.ext) && preview.filePath)
+        || fallback?.thumbnailPath;
+    return thumb && require("path").isAbsolute(thumb) ? require("url").pathToFileURL(thumb).href : null;
+}
 
 async function syncTheme(theme) {
     const name = String(theme || await eagle.app.theme).toUpperCase();
@@ -17,10 +77,15 @@ el("close").onclick = () => window.close();
 
 function display(state, status, message = "") {
     document.body.dataset.state = state;
-    el("read-again").hidden = !["home", "error", "ready", "success"].includes(state);
+    if (state !== "picking") picker.stop();
+    el("picker").hidden = el("pick-actions").hidden = state !== "picking";
+    el("pick-open").hidden = ["trying","loading","picking"].includes(state);
+    el("try-start").hidden = el("try-list").hidden = el("try-actions").hidden = true;
+    el("sizes").hidden = el("notice").hidden = el("repeat").hidden = true;
+    el("read-again").hidden = !["home", "error", "ready", "success", "partial", "sizes"].includes(state);
     el("manual").hidden = !["home", "error"].includes(state);
     el("status").textContent = status;
-    el("name").textContent = current()?.name || "";
+    el("name").textContent = [current()?.name, chosenSize].filter(Boolean).join(" · ");
     el("message").textContent = message;
     el("back").hidden = folders.length < 2 || busy;
     el("use-parent").hidden = true;
@@ -95,6 +160,18 @@ function review() {
     offerChildren();
 }
 const preferenceKey = "surfaceBridge.defaultApplication";
+const applyKey = host => "surfaceBridge.apply." + host;
+const displacementKey = "surfaceBridge.c4d.connectDisplacement";
+const displacementToggle = el("connect-displacement");
+displacementToggle.onchange = () => localStorage.setItem(displacementKey, String(displacementToggle.checked));
+function materialOptions(target, maps, options) {
+    if (!maps.displacement || typeof target.session.engine !== "number") return options;
+    return {...options, connectDisplacement:localStorage.getItem(displacementKey) === "true"};
+}
+for (const host of ["c4d", "blender"]) {
+    const input = el("apply-" + host);
+    input.onchange = () => localStorage.setItem(applyKey(host), String(input.checked));
+}
 function chooseTarget(targets, message) {
     display("choose", t("plugin.chooseADestinationProject"), message);
     const box = el("targets");
@@ -120,8 +197,22 @@ function chooseTarget(targets, message) {
     });
 }
 
+function repeatChoice(result, target, source) {
+    const {name, token, exact, reason, size} = result.choice;
+    const sizes = size && chosenSize && chosenSize !== size ? size + " → " + chosenSize : size;
+    display("ready", t("linked.found", {name}), [result.destination, sizes].filter(Boolean).join(" · "));
+    el("repeat").hidden = false;
+    const message = {multiple:"linked.multiple", changed:"linked.changed", layout:"linked.layout", stale:"linked.stale"};
+    el("repeat-info").textContent = t(message[reason] || (exact ? "linked.same" : "linked.replace"));
+    if (result.choice.archived && !exact && !reason) el("repeat-info").textContent += " " + t("resources.unlink");
+    const use = el("repeat-existing");
+    use.hidden = !!reason;
+    use.textContent = t(exact ? "linked.reuse" : "linked.update");
+    use.onclick = () => { if (!busy && !reason) void send(target, exact ? "reuse" : "update", token, source); };
+    el("repeat-copy").onclick = () => { if (!busy) void send(target, "copy"); };
+}
 let pendingMaterial = false;
-async function send(explicitTarget = null) {
+async function send(explicitTarget = null, action = "", expected = "", preview = null) {
     if (receiverDialog.open) {
         pendingMaterial = true;
         display("ready", t("plugin.materialReady"));
@@ -142,8 +233,20 @@ async function send(explicitTarget = null) {
             return;
         }
         reviewTarget = null;
-        const result = await EagleOctane.send(current().name, maps, options, null, "", target);
+        const host = typeof target.session.engine === "number" ? "c4d" : "blender";
+        const apply = localStorage.getItem(applyKey(host)) === "true";
+        if (sourceLibrary && sourceLibrary !== libraryKey()) throw new Error(t("linked.wrongLibrary"));
+        const source = target.session.tracking === 1 ?
+            await EagleOctane.identify(sourceLibrary, current().id, chosenSize, rows, maps) : null;
+        if (preview && JSON.stringify(preview) !== JSON.stringify(source)) throw new Error(t("linked.stale"));
+        const tracking = {source, action:action || localStorage.getItem(repeatPreference) || "auto", expected};
+        const result = await EagleOctane.send(current().name, maps, materialOptions(target, maps, options),
+            null, "", target, apply, tracking);
         busy = false;
+        if (result.choice) {
+            repeatChoice(result, target, source);
+            return;
+        }
         const skipped = rows.filter(r=>!r.role || unused.has(r)).map(r=>
             r.item.name + " · " + (unused.get(r) || (r.preview?t("plugin.previewImage"):r.reason || t("plugin.skippedManually"))));
         skipped.push(...result.skipped);
@@ -152,15 +255,30 @@ async function send(explicitTarget = null) {
             showSkipped(skipped);
             return;
         }
-        display("success", t("plugin.created") + result.name, (result.visibility ? SurfaceLocale.visibility(result.visibility) + " · " : "") + result.destination + " · " + result.channels.length +
-            t("plugin.channels") + (result.copied ? t("plugin.texturesCopiedToProject") : t("plugin.usingEagleOriginals")));
+        const missing = Object.keys(TextureMaps.build(rows).maps).filter(slot => !result.channels.includes(slot));
+        const notices = [];
+        if (!source) notices.push(t(target.session.tracking === 1 ? "linked.noId" : "linked.old"));
+        if (apply && !result.applied) notices.push(t(Object.hasOwn(target.session, "selection") ? "upgrade.noApply" : "upgrade.old"));
+        if (missing.length) notices.push(t("upgrade.missing", {roles:missing.map(slot => labels[slot][0]).join(" / ")}));
+        if (result.heightAsBump) notices.push(t("upgrade.bump"));
+        const verb = {reused:"linked.reused",updated:"linked.updated",copy:"linked.copied"}[result.action];
+        const title = verb ? t(verb, {name:result.name}) + (result.applied ? " → " + result.applied : "") :
+            result.applied ? t("upgrade.applied", {name:result.name, object:result.applied}) : t("plugin.created") + result.name;
+        display(notices.length ? "partial" : "success", title, (result.visibility ? SurfaceLocale.visibility(result.visibility) + " · " : "") + result.destination + " · " + (chosenSize ? chosenSize + " · " : "") + result.channels.length +
+            t("plugin.channels") + (result.proxySize ? t("resources.proxy",{n:result.proxySize}) :
+                t(result.archived ? "resources.local" : "plugin.usingEagleOriginals")));
+        if (notices.length) {
+            el("notice").textContent = notices.join(" ");
+            el("notice").hidden = false;
+        }
         el("mapping").hidden = false;
         el("rows").replaceChildren(...result.channels.map(slot=>{
             const entry = rows.find(r=>r.item.filePath===maps[slot]);
             const row = fileRow(entry.item);
             const info = document.createElement("span");
             info.className = "role";
-            info.textContent = labels[slot][0] + ({invert:t("plugin.inverted"),flipY:t("plugin.flipY"),R:" · R",G:" · G",B:" · B"}[options[slot]] || "");
+            const label = slot === "displacement" && result.heightAsBump ? t("matching.bump") : labels[slot][0];
+            info.textContent = label + ({invert:t("plugin.inverted"),flipY:t("plugin.flipY"),R:" · R",G:" · G",B:" · B"}[options[slot]] || "");
             row.append(info); return row;
         }));
         showSkipped(skipped);
@@ -178,20 +296,261 @@ async function send(explicitTarget = null) {
 }
 el("submit").onclick = () => { if (!busy) void send(); };
 
+function sizeLabel(size) {
+    if (!size) return t("upgrade.unknown");
+    return size % 1024 ? size + " px" : size / 1024 + "K";
+}
+function offerSizes(groups) {
+    display("sizes", t("upgrade.choose"), t("upgrade.noMix"));
+    const sizes = el("sizes");
+    sizes.hidden = false;
+    sizes.replaceChildren(...groups.map(group => {
+        const button = document.createElement("button");
+        const title = document.createElement("strong");
+        const detail = document.createElement("span");
+        title.textContent = sizeLabel(group.size);
+        button.disabled = !group.roles.length;
+        const roles = group.missing.map(role => labels[role][0]).join(" / ");
+        detail.textContent = t("upgrade.count", {n:group.roles.length}) +
+            (roles ? " · " + t("upgrade.absent", {roles}) : "") +
+            (group.mismatch ? " · " + t("upgrade.pixel") : "");
+        button.append(title, detail);
+        button.onclick = () => {
+            if (busy) return;
+            rows = group.rows;
+            chosenSize = title.textContent;
+            void send();
+        };
+        return button;
+    }));
+}
+
+let trial = null, trialGeneration = 0;
+const trialButtons = ["try-prev", "try-next", "try-compare", "try-keep", "try-cancel"];
+function candidatePlans(entries, session) {
+    const groups = TextureMaps.resolutionGroups(entries);
+    const plans = groups.map(group => {
+        const plan = TextureMaps.build(group.rows, (role, op) => EagleOctane.accepts(session, role, op));
+        const count = Object.keys(plan.maps).length;
+        const usable = count > 0 && !plan.conflicts.length;
+        const missing = group.roles.filter(role => !plan.maps[role]);
+        return {...group, ...plan, count, usable, missing};
+    });
+    // Prefer a complete 2K set. Never assemble a preview from mixed resolutions.
+    return plans.sort((a,b) => Number(b.usable)-Number(a.usable) || b.count-a.count ||
+        Math.abs(a.size-2048)-Math.abs(b.size-2048));
+}
+
+function renderTrial(message = "") {
+    const {entries, index, original, target} = trial;
+    const entry = entries[index];
+    display("trying", original ? t("preview.viewing") :
+        (index+1) + " / " + entries.length + "   " + entry.folder.name,
+        target.session.selectionName + "  ·  " + EagleOctane.label(target.session));
+    el("try-actions").hidden = el("try-list").hidden = false;
+    el("manage").disabled = true;
+    const warnings = [];
+    if (message) warnings.push(message);
+    if (!original && entry.plan.missing.length)
+        warnings.push(t("upgrade.missing", {roles:entry.plan.missing.map(role=>labels[role][0]).join(" / ")}));
+    if (!original && entry.plan.maps.displacement && typeof target.session.engine === "string")
+        warnings.push(t("upgrade.bump"));
+    el("notice").hidden = !warnings.length;
+    el("notice").textContent = warnings.join(" ");
+    el("try-compare").textContent = t(original ? "preview.resume" : "preview.compare");
+    el("try-compare").setAttribute("aria-pressed", String(original));
+    for (const id of trialButtons) el(id).disabled = busy || (id === "try-keep" && original);
+    let selected;
+    const nodes = entries.map((item, i) => {
+        const row = document.createElement("div");
+        const button = document.createElement("button");
+        const {folder, plan} = item;
+        row.className = "candidate" + (i === index ? " current" : "");
+        if (i === index) selected = row;
+        const label = document.createElement("strong");
+        label.textContent = label.title = folder.name;
+        const hint = document.createElement("small");
+        hint.textContent = !plan ? t("preview.invalid") : plan.conflicts.length ? t("preview.conflict") :
+            !plan.usable ? t("preview.invalid") :
+            [item.plans.length === 1 && plan.size ? sizeLabel(plan.size) : "", t("upgrade.count", {n:plan.count})].filter(Boolean).join(" · ");
+        const icon = document.createElement("i");
+        icon.textContent = String(i+1).padStart(2,"0");
+        const thumb = item.cover;
+        if (thumb) {
+            const img = document.createElement("img");
+            img.alt = "";
+            img.onerror = () => img.replaceWith(icon);
+            img.src = thumb;
+            button.append(img);
+        } else button.append(icon);
+        button.append(label, hint);
+        button.disabled = busy || !plan?.usable;
+        button.onclick = () => {
+            if (i !== index || original) return moveTrial(i === index ? "resume" : "show", i);
+        };
+        row.append(button);
+        if (item.plans.length > 1) {
+            const select = document.createElement("select");
+            select.setAttribute("aria-label", folder.name);
+            item.plans.forEach((p,j) => {
+                const opt = new Option(sizeLabel(p.size),String(j));
+                opt.disabled = !p.usable;
+                select.add(opt);
+            });
+            select.selectedIndex = item.plans.indexOf(plan);
+            select.disabled = busy || !plan?.usable;
+            select.onchange = () => void moveTrial("show", i, item.plans[select.selectedIndex]);
+            row.append(select);
+        }
+        return row;
+    });
+    el("try-list").replaceChildren(...nodes);
+    selected?.scrollIntoView?.({block:"nearest"});
+}
+
+function releaseTrial() {
+    if (trial) trial.lease.close();
+    trial = null;
+    busy = false;
+    el("manage").disabled = false;
+}
+
+async function moveTrial(step, index = trial.index, replacement = null) {
+    if (busy || !trial) return;
+    busy = true;
+    const {entries, lease, target} = trial;
+    const entry = entries[index];
+    const plan = replacement || entry.plan;
+    if (step !== "begin") renderTrial(t("preview.working"));
+    try {
+        let candidate;
+        if (step === "begin" || step === "show") {
+            if (sourceLibrary !== libraryKey()) throw new Error(t("linked.wrongLibrary"));
+            const source = await EagleOctane.identify(sourceLibrary, entry.folder.id,
+                plan.size ? sizeLabel(plan.size) : "", plan.rows, plan.maps);
+            candidate = {name:entry.folder.name, maps:plan.maps,
+                options:materialOptions(target, plan.maps, plan.options), source};
+        }
+        const result = await EagleOctane.preview(target, lease.key, step, candidate);
+        if (trial?.lease !== lease) return;
+        busy = false;
+        if (step === "keep" || step === "cancel") {
+            releaseTrial();
+            display("success", step === "keep" ? t("preview.kept",{name:result.name,object:result.applied}) :
+                t("preview.restored"), EagleOctane.label(target.session));
+            return;
+        }
+        entry.plan = plan;
+        trial.index = index;
+        trial.original = result.original;
+        renderTrial();
+    } catch (error) {
+        if (trial?.lease !== lease) return;
+        busy = false;
+        if (step === "begin" || step === "cancel" || ["preview.expired","preview.changed","preview.inUse"].includes(error.code)) {
+            releaseTrial();
+            display("error", t("preview.stopped"), error.message);
+        } else renderTrial(error.message);
+    }
+}
+
+async function startTrial(choices) {
+    if (busy || trial) return;
+    const generation = ++trialGeneration;
+    busy = true;
+    el("manage").disabled = true;
+    display("loading", t("preview.reading"));
+    try {
+        const target = await EagleOctane.selectTarget(chooseTarget, localStorage.getItem(preferenceKey) || "");
+        const session = target.session;
+        if (session.previewVersion !== 1) throw new Error(t("preview.old"));
+        if (!session.selection) throw new Error(t("preview.selection"));
+        const entries = [];
+        for (const folder of choices) {
+            el("message").textContent = (entries.length+1) + " / " + choices.length + "  ·  " + folder.name;
+            const data = await folderRows(folder);
+            if (generation !== trialGeneration) return;
+            const plans = candidatePlans(data.rows, session);
+            const cover = await materialCover(folder,data.rows);
+            if (generation !== trialGeneration) return;
+            entries.push({folder, plans, plan:plans[0], cover});
+        }
+        const index = entries.findIndex(item=>item.plan?.usable);
+        if (index === -1) throw new Error(t("preview.none"));
+        trial = {target, entries, index, lease:EagleOctane.previewLease(target), original:false};
+        busy = false;
+        await moveTrial("begin", index);
+    } catch (error) {
+        releaseTrial();
+        display("error", t("preview.stopped"), error.message);
+    }
+}
+
+function cycleTrial(direction) {
+    const {entries, index} = trial;
+    for (let offset=1; offset<=entries.length; offset++) {
+        const i = (index + direction*offset + entries.length) % entries.length;
+        if (entries[i].plan?.usable) return moveTrial("show", i);
+    }
+}
+el("try-prev").onclick = () => cycleTrial(-1);
+el("try-next").onclick = () => cycleTrial(1);
+el("try-compare").onclick = () => moveTrial(trial.original ? "resume" : "original");
+el("try-cancel").onclick = () => moveTrial("cancel");
+el("try-keep").onclick = () => moveTrial("keep");
+window.addEventListener?.("keydown", event => {
+    if (!trial || busy || event.repeat || event.target.tagName === "SELECT" || event.ctrlKey || event.altKey || event.metaKey) return;
+    const id = {ArrowLeft:"try-prev",ArrowRight:"try-next",Escape:"try-cancel", " ":"try-compare"}[event.key];
+    if (id) { event.preventDefault(); el(id).click(); }
+});
+function endTrialOnClose() {
+    picker.stop();
+    ++trialGeneration;
+    if (trial || el("manage").disabled) releaseTrial();
+}
+window.addEventListener?.("pagehide", endTrialOnClose);
+window.addEventListener?.("beforeunload", endTrialOnClose);
+eagle.onPluginBeforeExit?.(endTrialOnClose);
+eagle.onPluginHide?.(endTrialOnClose);
+
+
+async function folderRows(folder) {
+        const rows = [];
+        if (sourceLibrary !== libraryKey()) throw new Error(t("linked.wrongLibrary"));
+        const children = (folder.children || []).filter(child =>
+            /^(?:1k|2k|4k|8k|16k|32k|512|1024|2048|4096|8192|16384|32768)$/i.test(child.name.trim()));
+        const seen = new Set();
+        for (const source of [folder, ...children]) {
+            const items = await eagle.item.get({folders:[source.id]});
+            const direct = items.filter(i => !Array.isArray(i.folders) || i.folders.includes(source.id));
+            for (const row of TextureMaps.analyse(folder, direct)) {
+                if (row.item.id && seen.has(row.item.id)) continue;
+                seen.add(row.item.id);
+                row.folderSize = TextureMaps.resolution(source.name);
+                rows.push(row);
+            }
+        }
+        return {rows, children};
+}
+
 async function openFolder(folder, push = true, implicit = false) {
-    if (busy) return;
+    if (busy || trial) return;
     reviewTarget = null;
     if (push) folders.push(folder);
     busy = true;
     rows = [];
+    chosenSize = "";
     display("loading", t("plugin.readingFolder"));
     try {
-        const items = await eagle.item.get({ folders:[folder.id] });
-        rows = TextureMaps.analyse(folder, items.filter(i=>!Array.isArray(i.folders) || i.folders.includes(folder.id)));
+        const data = await folderRows(folder);
+        rows = data.rows;
+        const children = data.children;
         const plan = TextureMaps.build(rows);
+        const sizes = TextureMaps.resolutionGroups(rows);
         busy = false;
-        const hasResolutions = folder.children?.some(child => /^(?:[124816]+k|1024|2048|4096|8192)$/i.test(child.name.trim()));
-        if (implicit && !hasResolutions && !Object.keys(plan.maps).length) {
+        if (sizes.some(group => group.roles.length) && (sizes.length > 1 || sizes.some(group => group.mismatch))) {
+            offerSizes(sizes);
+        } else if (implicit && !children.length && !Object.keys(plan.maps).length) {
             display("home", t("plugin.noMaterialSelected"));
             await openSettings();
         } else if (folder.children?.length && !Object.keys(plan.maps).length) {
@@ -199,9 +558,10 @@ async function openFolder(folder, push = true, implicit = false) {
             offerChildren();
 
         } else if (Object.keys(plan.maps).length) {
+            if (sizes[0]?.size) chosenSize = sizeLabel(sizes[0].size);
             await send();
         } else {
-            display("review", items.length ? t("plugin.noSupportedTextures") : t("plugin.emptyFolder"));
+            display("review", rows.length ? t("plugin.noSupportedTextures") : t("plugin.emptyFolder"));
             showSkipped(rows.map(r=>r.item.name + " · " + (r.preview?t("plugin.previewImage"):plan.unused.get(r) || r.reason || t("plugin.requiredCompanionMapMissing"))));
             offerChildren();
         }
@@ -259,39 +619,85 @@ async function folderChoices() {
 
 async function chooseFolderManually() {
     if (busy) return;
+    coverIndex = null;
+    chosenSize = "";
+    sourceLibrary = libraryKey();
     busy = true;
     display("loading", t("plugin.readingLibraryFolders"));
     try {
         const choices = await folderChoices();
         folders = []; rows = [];
         display("choose", t("plugin.browseLibraryFolders"));
-        if (choices.length) offerChildren(choices);
+        if (choices.length) {
+            pickScope = {choices,initial:[],name:t("picker.library")};
+            offerChildren(choices);
+        }
         else display("error", t("plugin.noFoldersAvailable"));
     } catch (error) { display("error", t("plugin.couldNotReadFolders"), error.message); }
     finally { busy = false; }
 }
 
-async function runImport() {
+function showPicker() {
+    folders = [];
+    rows = [];
+    chosenSize = "";
+    pendingMaterial = false;
+    reviewTarget = null;
+    const {choices,initial,name} = pickScope;
+    display("picking", [t("picker.title"), name, choices.length].filter(Boolean).join(" · "),t("picker.hint"));
+    picker.show(choices,initial);
+}
+
+el("pick-open").onclick = async()=>{
+    if (busy || trial || installing) return;
+    if (sourceLibrary !== libraryKey()) return runImport(true);
+    if (!el("chooser").hidden && offeredFolders.length && current()?.children?.length) {
+        pickScope = {choices:offeredFolders,initial:[],name:current().name};
+    }
+    if (pickScope) return showPicker();
+    return runImport(true);
+};
+
+async function runImport(forcePicker = false) {
+    if (installing || trial || resourceDialog.open) return;
     if (receiverDialog.open && !busy) receiverDialog.close();
     if (busy) return;
+    coverIndex = null;
+    chosenSize = "";
+    sourceLibrary = libraryKey();
     busy = true;
     try {
         display("loading", t("plugin.readingEagleSelection"));
         pendingMaterial = false;
         reviewTarget = null;
+        pickScope = null;
         folders = []; rows = [];
         const names = await EagleGrid.read(pluginPath || eagle.plugin?.path);
-        if (!names?.length) {
+        let parents = [];
+        try { parents = await readSelection(); } catch { /* use unique library paths */ }
+        const parent = parents.length === 1 ? parents[0] : null;
+        let scope = parent?.children;
+        if (!scope?.length && parent?.id && eagle.folder.getById) {
+            try { scope = (await eagle.folder.getById(parent.id))?.children; }
+            catch { /* The full library picker remains available. */ }
+        }
+        if (sourceLibrary !== libraryKey()) throw new Error(t("linked.wrongLibrary"));
+        const preferPicker = forcePicker === true || picker.preferred();
+        if (!names?.length && !scope?.length && !preferPicker) {
             display("home", names === null ? t("plugin.couldNotReadGridSelectionTryAgain") : t("plugin.noFolderCardSelected"));
             await openSettings();
             return;
         }
-        // The sidebar only scopes the lookup of an explicitly selected card.
-        let parents = [];
-        try { parents = await readSelection(); } catch { /* use unique library paths */ }
-        const scope = parents.length === 1 ? parents[0].children : null;
         const candidates = scope?.length ? scope : await folderChoices();
+        if (sourceLibrary !== libraryKey()) throw new Error(t("linked.wrongLibrary"));
+        if (!candidates.length) return display("home",t("picker.missing"));
         const selection = EagleGrid.resolve(candidates, names);
+        pickScope = {choices:candidates,initial:selection.folder ? [selection.folder] : [],
+            name:scope?.length ? parents[0].name : t("picker.library")};
+        if (preferPicker || !names?.length) {
+            showPicker();
+            return;
+        }
         if (selection.stale) {
             display("error", t("plugin.gridSelectionChanged"), t("plugin.readTheSelectedCardsAgain"));
         } else if (selection.folder) {
@@ -300,13 +706,22 @@ async function runImport() {
         } else {
             display("choose", t("plugin.confirmSelectedMaterial"));
             offerChildren(selection.choices);
+            if (names.length > 1 && names.length === selection.choices.length &&
+                new Set(names).size === names.length && new Set(selection.choices.map(f=>f.name)).size === names.length) {
+                const button = el("try-start");
+                button.hidden = false;
+                button.textContent = t("preview.start", {n:names.length});
+                button.onclick = () => startTrial(selection.choices);
+                el("message").textContent = t("preview.tip");
+            }
         }
     } catch (error) {display("error",t("plugin.importIncomplete"),error.message);}
     finally {busy = false;el("back").hidden=folders.length<2;}
 }
 el("manual").onclick = chooseFolderManually;
-el("read-again").onclick = runImport;
+el("read-again").onclick = () => runImport();
 el("default-app").onchange = () => localStorage.setItem(preferenceKey, el("default-app").value);
+el("repeat-mode").onchange = () => localStorage.setItem(repeatPreference, el("repeat-mode").value);
 
 
 const receiverDialog = el("receivers");
@@ -326,7 +741,7 @@ const installEntries = new Map();
 function updateInstallButton() {
     const count = [...installEntries.values()].filter(e => e.check.checked).length;
     el("batch").disabled = installing || !count;
-    el("batch").textContent = count ? t("plugin.installCount", {total:count}) : t("plugin.installSelectedVersions");
+    el("batch").textContent = count ? t("plugin.installCount", {total:count}) : t("ui.previewInstall");
 }
 function installRow(app, online) {
     const path = require("path");
@@ -368,7 +783,7 @@ function installRow(app, online) {
         catch { result = "error"; }
         if (dir !== field.value.trim()) return;
         state.classList.toggle("status-positive", result === "current");
-        state.textContent = {current:t("plugin.bundledVersionInstalled"),update:t("plugin.updateAvailable"),missing:t("plugin.receiverNotFoundHere"),newer:t("plugin.newerVersionInstalled"),error:t("plugin.couldNotReadDirectoryOrBundledFiles")}[result];
+        state.textContent = {current:t("plugin.bundledVersionInstalled"),update:app.profiles ? t("receivers.fileDiffers") : t("plugin.updateAvailable"),conflict:t("receivers.conflict"),invalid:t("plugin.enterAnAbsolutePluginDirectory"),missing:t("plugin.receiverNotFoundHere"),newer:t("plugin.newerVersionInstalled"),error:t("plugin.couldNotReadDirectoryOrBundledFiles")}[result];
     };
     field.oninput = () => { localStorage.setItem(key,field.value); void status(); };
     caption.append(field);
@@ -377,38 +792,258 @@ function installRow(app, online) {
     void status();
     return row;
 }
+function planRow(item) {
+    const {app,target,status,repo,version,previous} = item;
+    const names = {
+        missing:t("receivers.add"), update:t("receivers.update"), current:t("plugin.bundledVersionInstalled"),
+        newer:t("plugin.newerVersionInstalled"), conflict:t("receivers.conflict"), error:item.error
+    };
+    const active = status === "missing" || status === "update";
+    const label = active ? names[status] : t("receivers.skipped", {reason:names[status]});
+    const row = receiverRow(app.name + " · " + label, target, false);
+    const notes = [];
+    if (version && active) notes.push(previous ? previous + " → " + version : version);
+    if (status === "update") notes.push(t(app.profiles ? "receivers.overwriteFile" : "receivers.overwriteFolder"));
+    if (repo) notes.push(t(repo.register ? "receivers.registerAndEnable" : "receivers.enable"));
+    if (notes.length) {
+        const detail = document.createElement("p");
+        detail.textContent = notes.join(" ");
+        row.append(detail);
+    }
+    return row;
+}
+function confirmPlan(items, counts) {
+    const dialog = el("install-plan");
+    el("plan-summary").textContent = t("receivers.summary",counts);
+    el("plan-items").replaceChildren(...items.map(planRow));
+    el("confirm-plan").textContent = t("receivers.confirm",counts);
+    dialog.returnValue = "cancel";
+    return new Promise(resolve => {
+        dialog.addEventListener("close", () => resolve(dialog.returnValue === "confirm"), {once:true});
+        dialog.showModal();
+    });
+}
+el("backups").onclick = async () => {
+    try { await eagle.shell.openPath(SurfaceReceivers.backupRoot()); }
+    catch (error) { el("install-result").textContent = error.message; }
+};
 el("batch").onclick = async () => {
     if (installing) return;
-    const selected = [...installEntries.values()].filter(e=>e.check.checked)
-        .map(e=>({...e, dir:e.field.value.trim()}));
+    const selected = [...installEntries.values()].filter(e => e.check.checked)
+        .map(e => ({app:e.app, check:e.check, dir:e.field.value.trim()}));
     if (!selected.length) return;
+    const root = pluginPath || eagle.plugin.path;
     installing = true;
     el("installed").inert = true;
-    el("refresh").disabled = true;
+    el("refresh").disabled = el("dismiss").disabled = true;
     updateInstallButton();
-    const report = [];
+    const result = el("install-result");
     try {
-        for (const {app,check,dir} of selected) {
-            el("install-result").textContent = t("plugin.installing") + app.name;
-            try {
-                const path = require("path");
-                if (!path.isAbsolute(dir)) throw new Error(t("plugin.enterAnAbsolutePluginDirectory"));
-                const dest = app.profiles ? path.join(dir,"EagleOctane","EagleOctane.pyp") : dir;
-                await SurfaceReceivers.install(app,pluginPath || eagle.plugin.path,dest);
-                if (await SurfaceReceivers.installationStatus(app,dir,pluginPath || eagle.plugin.path) !== "current") throw new Error(t("plugin.receiverMissingFromDestination"));
-                check.checked = false;
-                report.push(app.name + t("plugin.installed"));
-            } catch (error) { report.push(app.name + "：" + error.message); }
+        result.textContent = t("receivers.checking");
+        const items = [];
+        for (const {app,dir} of selected) {
+            try { items.push(await SurfaceReceivers.planInstall(app,dir,root)); }
+            catch (error) { items.push({app,target:dir,status:"error",error:error.message}); }
         }
-        el("install-result").textContent = report.join("；");
+        const actionable = items.filter(item => ["missing","update"].includes(item.status));
+        const path = require("path");
+        for (const item of actionable) {
+            const dest = item.target.toLowerCase() + path.sep;
+            if (actionable.some(other => other !== item && (dest.startsWith(other.target.toLowerCase() + path.sep) ||
+                (other.target.toLowerCase() + path.sep).startsWith(dest)))) {
+                item.status = "error";
+                item.error = t("receivers.overlappingTargets");
+            }
+        }
+        const additions = items.filter(item => item.status === "missing").length;
+        const updates = items.filter(item => item.status === "update").length;
+        if (!additions && !updates) {
+            result.replaceChildren(t("receivers.noChanges"), ...items.map(planRow));
+            return;
+        }
+        result.textContent = "";
+        if (!await confirmPlan(items, {additions,updates})) return;
+        const reports = [];
+        for (const [index,item] of items.entries()) {
+            if (!["missing","update"].includes(item.status)) {
+                reports.push(planRow(item));
+                continue;
+            }
+            result.textContent = t("plugin.installing") + item.app.name;
+            let folder;
+            let message;
+            try {
+                folder = await SurfaceReceivers.install(item,root);
+                selected[index].check.checked = false;
+                message = item.app.name + t("plugin.installed");
+            } catch (error) {
+                message = item.app.name + " · " + error.message;
+                folder = error.backupFolder;
+            }
+            const row = receiverRow(message, item.target, false);
+            if (folder) {
+                el("backups").hidden = false;
+                const note = document.createElement("small");
+                note.textContent = t("receivers.backupSaved",{folder});
+                row.append(note);
+            }
+            reports.push(row);
+        }
+        result.replaceChildren(...reports);
         await refreshReceivers(true);
-    } finally {
+    } catch (error) { result.textContent = error.message; }
+    finally {
         installing = false;
         el("installed").inert = false;
-        el("refresh").disabled = false;
+        el("refresh").disabled = el("dismiss").disabled = false;
         updateInstallButton();
     }
 };
+async function locate(directory, session) {
+    const status = el("locate-result");
+    try {
+        const source = session.activeSource;
+        const fresh = (await EagleOctane.discover()).find(entry => entry.directory === directory)?.session;
+        if (!fresh || fresh.doc !== session.doc || fresh.activeSource?.token !== source.token)
+            throw new Error(t("linked.stale"));
+        if (!source.library || source.library !== libraryKey()) throw new Error(t("linked.wrongLibrary"));
+        const folder = await eagle.folder.getById(source.folder);
+        if (!folder || folder.id !== source.folder || folder.isDeleted) throw new Error(t("linked.gone"));
+        if (source.library !== libraryKey()) throw new Error(t("linked.wrongLibrary"));
+        await eagle.folder.open(folder.id);
+        status.textContent = "";
+        receiverDialog.close();
+        if (!busy && !pendingMaterial) {
+            folders = []; rows = []; chosenSize = "";
+            display("home", t("linked.opened", {name:folder.name}));
+        }
+    } catch (error) { status.textContent = error.message || t("linked.gone"); }
+}
+
+const resourceDialog = el("resource-dialog");
+const resourceSummary = el("resource-summary"), resourceList = el("resource-list");
+const resourceInfo = el("resource-info"), rescan = el("resource-scan");
+const repair = el("resource-repair"), archive = el("resource-archive"), confirmResources = el("resource-confirm");
+let resourceTarget, report, operation, checking = false;
+
+function resourceControls() {
+    rescan.disabled = el("resource-close").disabled = checking;
+    repair.hidden = archive.hidden = !!operation;
+    repair.disabled = checking || !report?.rows.some(row=>row.canRepair);
+    archive.disabled = checking || !report?.rows.some(row=>row.canArchive);
+    confirmResources.hidden = !operation;
+    confirmResources.disabled = checking;
+}
+
+function resourceEntry(name, status, files, review, problem) {
+    const entry = document.createElement("details"), title = document.createElement("summary");
+    entry.open = problem || review;
+    if (problem) entry.className = "problem";
+    title.textContent = name + " · " + status;
+    entry.append(title);
+    for (const file of files) {
+        const line = document.createElement("small");
+        const channels = file.roles.map(role=>labels[role]?.[0] || role).join(" / ");
+        const paths = [...new Set([file.current,file.from,file.to].filter(Boolean))];
+        line.textContent = channels + " · " + paths.join(" → ");
+        if (file.error || file.missing) {
+            line.className = "problem";
+            line.textContent += " · " + (file.error || t("resources.missing"));
+        }
+        entry.append(line);
+    }
+    return entry;
+}
+
+async function resourceTask(work) {
+    if (checking) return;
+    checking = true;
+    resourceControls();
+    try { await work(); }
+    catch (error) {
+        report = operation = null;
+        resourceList.replaceChildren();
+        resourceSummary.textContent = error.message;
+        resourceInfo.textContent = t("resources.retry");
+    } finally {
+        checking = false;
+        resourceControls();
+    }
+}
+
+async function scanResources() {
+    report = operation = null;
+    resourceList.replaceChildren();
+    resourceInfo.textContent = "";
+    resourceSummary.textContent = t("resources.scanning");
+    const snapshot = await EagleOctane.resources(resourceTarget);
+    report = await BridgeResources.inspect(snapshot,libraryKey(),async id=>eagle.item.getById(id));
+    const rows = report.rows;
+    resourceSummary.textContent = rows.length ? t("resources.count", {
+        total:rows.length, missing:rows.filter(r=>r.missing).length,
+        protected:rows.filter(r=>r.blocked).length, archived:rows.filter(r=>r.ready && !r.missing && r.mat.archive).length
+    }) : t("resources.empty");
+    resourceInfo.textContent = t("resources.scope") + (snapshot.root ? "" : " " + t("resources.unsaved"));
+    const entries = [...rows].sort((a,b)=>Number(b.missing)-Number(a.missing)).map(row=>{
+        const state = row.blocked ? "protected" : row.canRepair ? "found" : row.missing ?
+            (row.canArchive ? "restore" : "unresolved") : row.mat.archive ? "local" : "original";
+        const label = row.mat.proxySize && !row.blocked ?
+            t(row.external ? (row.canRepair ? "resources.proxyMoved" : "resources.proxyExternal") : row.missing ? "resources.proxyMissing" : "resources.proxy", {n:row.mat.proxySize}) : t(`resources.${state}`);
+        return resourceEntry(row.mat.name,label,row.files,false,row.missing || row.external);
+    });
+    resourceList.replaceChildren(...entries);
+}
+
+const resourceProgress = (done,total) => { resourceSummary.textContent = t("resources.progress",{done,total}); };
+
+async function reviewResources(mode) {
+    operation = await BridgeResources.plan(report,mode,resourceProgress);
+    const copies = operation.outputs.filter(output=>!output.exists);
+    const count = {total:operation.changes.length, skipped:report.rows.length-operation.changes.length,
+        files:copies.length, mb:(copies.reduce((n,f)=>n+f.bytes,0)/1048576).toFixed(2)};
+    const saving = mode==="archive";
+    resourceSummary.textContent = t(saving ? "resources.copyPlan" : "resources.repairPlan",count);
+    resourceInfo.textContent = t("resources.review") + (saving ? " " + t("resources.keepFiles") : "");
+    confirmResources.textContent = t(saving ? "resources.doArchive" : "resources.doRepair");
+    const groups = new Map();
+    for (const file of operation.files) {
+        if (!groups.has(file.token)) groups.set(file.token,[]);
+        groups.get(file.token).push(file);
+    }
+    resourceList.replaceChildren(...Array.from(groups.values(),files=>
+        resourceEntry(files[0].name,t("resources.paths"),files,true,false)));
+    resourceList.scrollTop = 0;
+}
+
+confirmResources.onclick = () => resourceTask(async()=>{
+    resourceSummary.textContent = t("resources.scanning");
+    const result = await BridgeResources.execute(operation,libraryKey,async()=>{
+        const latest = await EagleOctane.resources(resourceTarget);
+        if (JSON.stringify(latest)!==JSON.stringify(report.snapshot)) throw new Error(t("resources.stale"));
+    },()=>EagleOctane.resources(resourceTarget,operation),resourceProgress);
+    const skipped = report.rows.length - result.changed;
+    resourceSummary.textContent = t("resources.success",{...result,skipped});
+    resourceInfo.textContent = t(operation.mode==="archive" ? "resources.saveWithTex" : "resources.save");
+    const updated = new Set(operation.changes.map(change=>change.token));
+    const pending = report.rows.filter(row=>!updated.has(row.mat.token) && (row.missing || row.external || row.blocked));
+    resourceList.replaceChildren(...pending.map(row=>resourceEntry(row.mat.name,
+        t(row.blocked ? "resources.protected" : "resources.pending"),row.files,false,true)));
+    report = operation = null;
+});
+repair.onclick = () => resourceTask(()=>reviewResources("repair"));
+archive.onclick = () => resourceTask(()=>reviewResources("archive"));
+rescan.onclick = () => resourceTask(scanResources);
+el("resource-close").onclick = () => { if (!checking) resourceDialog.close(); };
+resourceDialog.addEventListener("cancel",event=>{ if (checking) event.preventDefault(); });
+resourceDialog.addEventListener("close",()=>{ report = operation = resourceTarget = null; resourceList.replaceChildren(); });
+
+function openResources(target) {
+    resourceTarget = target;
+    el("resource-destination").textContent = EagleOctane.label(target.session);
+    resourceDialog.showModal();
+    return resourceTask(scanResources);
+}
+
 async function refreshReceivers(scanDisk) {
     const id = scanDisk ? ++scanId : scanId;
     const [live, disk] = await Promise.allSettled([
@@ -418,7 +1053,22 @@ async function refreshReceivers(scanDisk) {
     if (live.status === "fulfilled") {
         const rows = live.value.map(({session, directory}) => {
             const issue = EagleOctane.issue(session);
-            const row = receiverRow(EagleOctane.label(session), issue || t("plugin.onlineReady"), !issue);
+            let version = session.receiverVersion ? " · Surface Bridge " + session.receiverVersion : "";
+            if (session.tagReady === true) version += " · " + t("upgrade.tagReady");
+            if (session.tagReady === false) version += " · " + t("upgrade.tagFallback") + " " + (session.tagError || "");
+            const row = receiverRow(EagleOctane.label(session), issue || t("plugin.onlineReady") + version, !issue);
+            if (!issue && session.resourceVersion === 1) {
+                const button = document.createElement("button");
+                button.textContent = t("resources.title");
+                button.onclick = () => openResources({directory, session});
+                row.append(button);
+            }
+            if (session.tracking === 1 && session.activeSource) {
+                const button = document.createElement("button");
+                button.textContent = t("linked.locate", {name:session.activeSource.name});
+                button.onclick = () => locate(directory, session);
+                row.append(button);
+            }
             if (pendingMaterial && !EagleOctane.issue(session)) {
                 const button = document.createElement("button");
                 button.textContent = t("plugin.sendToThisProject");
@@ -434,7 +1084,11 @@ async function refreshReceivers(scanDisk) {
         const rows = disk.value.map(app => installRow(app, live.value || []));
         updateInstallButton();
         el("installed").replaceChildren(...(rows.length ? rows : [t("plugin.cinema4DAndBlenderNotFoundInStandardLocations")]));
-    } else if (scanDisk) el("installed").textContent = t("plugin.installationScanFailed") + disk.reason.message;
+    } else if (scanDisk) {
+        installEntries.clear();
+        updateInstallButton();
+        el("installed").textContent = t("plugin.installationScanFailed") + disk.reason.message;
+    }
     if (scanDisk) {
         const preferred = localStorage.getItem(preferenceKey) || "";
         const apps = new Set([preferred, ...(disk.value || []).map(a=>a.name),
@@ -446,6 +1100,14 @@ async function refreshReceivers(scanDisk) {
     el("checked").textContent = t("plugin.statusUpdatedAt") + new Date().toLocaleTimeString();
 }
 async function openSettings() {
+    if (installing || trial) return;
+    el("repeat-mode").value = localStorage.getItem(repeatPreference) || "auto";
+    el("locate-result").textContent = "";
+    for (const host of ["c4d", "blender"]) {
+        el("apply-" + host).checked = localStorage.getItem(applyKey(host)) === "true";
+    }
+    displacementToggle.checked = localStorage.getItem(displacementKey) === "true";
+    el("backups").hidden = !require("fs").existsSync(SurfaceReceivers.backupRoot());
     if (!receiverDialog.open) receiverDialog.showModal();
     await refreshReceivers(true);
     if (receiverDialog.open && !receiverTimer) receiverTimer = setInterval(() => refreshReceivers(false), 3000);
@@ -453,11 +1115,12 @@ async function openSettings() {
 el("manage").onclick = openSettings;
 el("refresh").onclick = () => refreshReceivers(true);
 el("dismiss").onclick = () => receiverDialog.close();
+receiverDialog.addEventListener("cancel", event => { if (installing) event.preventDefault(); });
 receiverDialog.addEventListener("close", () => {
     clearInterval(receiverTimer);
     receiverTimer = null;
     ++scanId;
 });
 
-eagle.onPluginRun(runImport);
+eagle.onPluginRun(()=>runImport());
 })();
