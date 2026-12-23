@@ -27,6 +27,13 @@ def validate(plugin):
     expected = {"manifest.json", "index.html", "panel.css", "logo.png", "plugin.js", "matching.js",
                 "receivers.js", "sender.js", "grid.js", "windows/GridSelection.cs", "packages/EagleOctane.pyp", package}
     expected.update({"locale.js", "resources.js", "picker.js"})
+    expected.update({"material-plan.js", "material-editor.js", "material-viewer.js", "sbsar.js","integration-tools.js",
+                     "studio-models.js", "studio-covers.js", "cover-history.js", "auto-covers.js", "preview-folders.js", "vendor/drape.bin",
+                     "vendor/three.js", "vendor/three-LICENSE.txt", "vendor/7zr.exe"})
+    require((plugin/"vendor/drape.bin").stat().st_size == 73*73*6, "Invalid cloth mesh")
+    require(manifest["main"].get("serviceMode") is True, "Automatic Eagle covers require serviceMode")
+    require(hashlib.sha256((plugin / "vendor/7zr.exe").read_bytes()).hexdigest() ==
+            "256feca8e274e5da655e2a284fabafd9f554365eb164862089dacd4e8276d282", "Unexpected 7zr binary")
     res = ROOT / "c4d/EagleOctane/res"
     require((res / "description/Tsurfacebridge.res").is_file(), "Missing C4D tag resource")
     registry = "packages/c4d-resources.json"

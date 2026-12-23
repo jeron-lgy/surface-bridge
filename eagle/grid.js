@@ -37,6 +37,106 @@ const EagleGrid = (() => {
         }
     }
 
+    function parseView(stdout) {
+        const [first,...rows]=stdout.trim().split(/\r?\n/);
+        const match=/^ready (\d+-\d+-\d+-\d+) (-?\d+) (\d+) (\d+)$/.exec(first);
+        // An unknown host layout, active filter or text search must never trigger open().
+        if(!match || !Number(match[3]))return null;
+        const cards=new Map();
+        for(const row of rows) {
+            const card=/^([a-z0-9_-]+) (-?\d+)$/i.exec(row);
+            if(!card || cards.has(card[1]))return null;
+            cards.set(card[1],Number(card[2]));
+        }
+        return {layout:match[1],top:Number(match[2]),height:Number(match[3]),count:Number(match[4]),cards};
+    }
+    async function view(pluginPath) {
+        const reader=await getReader(pluginPath);
+        const {stdout}=await run(reader,["--view"],{windowsHide:true,timeout:2500});
+        return parseView(stdout);
+    }
+    async function restore(pluginPath,position) {
+        const reader=await getReader(pluginPath);
+        const {layout,top,id,y}=position;
+        const {stdout}=await run(reader,["--restore",layout,String(top),id,String(y)],
+            {windowsHide:true,timeout:2500});
+        return stdout.trim()==="restored";
+    }
+
+    // Prefer a visible selected material. If rows have reflowed, keep the first
+    // surviving visible card at its old vertical offset instead of a percentage.
+    function planView(snapshot,changes,keep) {
+        if(!snapshot)return null;
+        const {layout,top,height,count,cards}=snapshot;
+        if(count===cards.size && [...changes].every(([id,added])=>cards.has(id)===added))return null;
+        if(top>=0)return {};
+        const visible=[...cards].filter(([id,y])=>changes.get(id)!==false && y>=0 && y<height)
+            .sort((a,b)=>a[1]-b[1]);
+        const selected=new Set(keep);
+        const anchor=visible.find(([id])=>selected.has(id)) || visible[0];
+        if(!anchor)return null;
+        return {position:{layout,top,id:anchor[0],y:anchor[1]}};
+    }
+
+    // item.save() updates the sidebar but can leave old cards in the grid.
+    // Debounce by batch and never navigate back after the user has changed views.
+    function refresh(check,paused,{pluginPath,clock=require("timers"),
+            capture=()=>pluginPath?view(pluginPath):null,reposition=p=>restore(pluginPath,p)}={}) {
+        const pending=new Map();
+        let timer,version=0,working=false;
+        function moved(id,picture,added=false) {
+            version++;
+            clock.clearTimeout(timer);
+            timer=null;
+            if(!pending.has(id))pending.set(id,new Map());
+            pending.get(id).set(picture,added);
+        }
+        async function active() {
+            const selected=await eagle.folder.getSelected();
+            return selected.length===1 ? selected[0].id : null;
+        }
+        async function update(ticket) {
+            const valid=()=>{check();return ticket===version && !paused();};
+            if(!valid() || !eagle.folder?.getSelected || !eagle.folder?.open)return;
+            const id=await active(),changes=pending.get(id);
+            if(!changes || !valid())return;
+            const snapshot=await capture();
+            if(!snapshot || !valid())return;
+            const selected=await eagle.item.getSelected();
+            const keep=selected.filter(i=>!i.isDeleted && i.folders?.includes(id) &&
+                changes.get(i.id)!==false).map(i=>i.id);
+            if(keep.length && !eagle.item.select)return;
+            const plan=planView(snapshot,changes,keep);
+            if(!plan || await active()!==id || !valid())return;
+            await eagle.folder.open(id);
+            if(!keep.length && !plan.position)return;
+            // Eagle clears its selection asynchronously. Yield if the user has
+            // since selected something, switched folders or opened the editor.
+            await new Promise(resolve=>clock.setTimeout(resolve,250));
+            if(!valid() || await active()!==id || (await eagle.item.getSelected()).length ||
+                await active()!==id || !valid())return;
+            if(keep.length)await eagle.item.select(keep);
+            if(plan.position && await active()===id && valid())await reposition(plan.position);
+        }
+        function flush() {
+            if(!pending.size || timer || working)return;
+            const ticket=version;
+            timer=clock.setTimeout(async()=>{
+                timer=null;
+                working=true;
+                try {await update(ticket);}
+                catch(e) {
+                    if(e.name!=="AbortError")console.warn("Preview refresh",e.message);
+                } finally {
+                    working=false;
+                    if(ticket===version)pending.clear();
+                    else flush();
+                }
+            },500);
+            timer?.unref?.();
+        }
+        return {moved,flush};
+    }
     function resolve(candidates, names) {
         if (!names?.length) return { settings:true };
         const matches = candidates.filter(folder => names.includes(folder.name));
@@ -44,6 +144,6 @@ const EagleGrid = (() => {
         if (names.length === 1 && matches.length === 1) return {folder:matches[0]};
         return {choices:matches};
     }
-    return { read, resolve };
+    return { read, resolve, view, refresh, parseView, planView };
 })();
 if (typeof module !== "undefined") module.exports = EagleGrid;

@@ -2,7 +2,7 @@
 <html lang="zh-CN" data-theme="DARK">
 <head><meta charset="utf-8"><title>Surface Bridge</title><link rel="stylesheet" href="panel.css"></head>
 <body>
-<nav><strong>Surface Bridge</strong><button id="pick-open" data-i18n="picker.open">连续试材</button><button id="manage" data-i18n="ui.settingsAndReceivers">设置与接收端</button></nav>
+<nav><strong>Surface Bridge</strong><button id="open-archive" data-i18n="studio.open"></button><button id="pick-open" data-i18n="picker.open">连续试材</button><button id="manage" data-i18n="ui.settingsAndReceivers">设置与接收端</button></nav>
 <main>
   <header><span id="indicator" aria-hidden="true"></span><div><h1 id="status" role="status" data-i18n="ui.sendMaterial">发送材质</h1><p id="name"></p></div></header>
   <p id="message" role="status"></p>
@@ -39,9 +39,67 @@
 </footer>
 <footer id="pick-actions" hidden>
   <label><input type="checkbox" id="pick-default"><span data-i18n="picker.first"></span></label>
-  <button id="pick-send" data-i18n="picker.single"></button>
+  <button id="pick-view" data-i18n="studio.preview"></button><button id="pick-send" data-i18n="picker.single"></button>
   <button id="pick-start" class="primary" data-i18n="picker.start"></button>
 </footer>
+<dialog id="studio" aria-labelledby="studio-title">
+  <header><strong id="studio-title"></strong><select id="studio-source" aria-label="Material"></select><button id="studio-covers" data-i18n="covers.open"></button><button id="studio-close" data-i18n="ui.back"></button></header>
+  <div class="studio-grid">
+    <div id="viewport">
+      <div id="surface"></div>
+      <div id="flat-preview" hidden></div>
+      <div id="studio-reference" hidden></div>
+      <span id="view-tag"></span>
+      <span id="preview-progress" hidden></span>
+      <div id="preview-modes">
+        <button id="show-reference" hidden data-i18n="covers.reference"></button>
+        <select id="studio-model" aria-label="Preview model">
+          <option value="sphere" data-i18n="covers.sphere"></option>
+          <option value="cloth" data-i18n="covers.cloth"></option>
+          <option value="shader" data-i18n="covers.shader"></option>
+        </select>
+      </div>
+      <div id="view-tools"><button id="zoom-out">−</button><button id="reset-view" data-i18n="studio.resetView"></button><button id="zoom-in">+</button></div>
+    </div>
+    <aside>
+      <div id="param-head">
+        <select id="graph" aria-label="Graph"></select>
+        <select id="preset" aria-label="Preset"></select>
+        <input id="param-search" type="search" data-i18n-placeholder="studio.search">
+        <div><strong data-i18n="studio.params"></strong><button id="param-reset" data-i18n="studio.reset"></button></div>
+      </div>
+      <div id="fields"></div>
+      <details id="studio-channels"><summary data-i18n="studio.channels"></summary><div id="channel-list"></div></details>
+    </aside>
+  </div>
+  <div id="studio-status" role="status"></div>
+  <footer>
+    <select id="studio-project" aria-label="Project"></select><button id="studio-refresh" data-i18n="studio.refresh"></button>
+    <select id="studio-size" aria-label="Resolution"><option value="1024">1K</option><option value="2048" selected>2K</option><option value="4096">4K</option></select>
+    <button id="studio-export" data-i18n="studio.export"></button>
+    <button id="studio-send" class="primary" data-i18n="ui.sendMaterial"></button>
+  </footer>
+</dialog>
+<dialog id="covers-dialog" aria-labelledby="covers-title">
+  <header><h1 id="covers-title" data-i18n="covers.open"></h1><button id="covers-close" data-i18n="ui.back"></button></header>
+  <p data-i18n="covers.help"></p>
+  <div id="covers-rows"></div>
+  <p id="covers-note" role="status"></p>
+  <div class="cover-control"><button id="covers-pause" hidden data-i18n="covers.pause"></button><button id="covers-stop" hidden data-i18n="covers.stop"></button></div>
+  <footer><button id="covers-uniform" data-i18n="covers.uniform"></button><button id="covers-prepare" data-i18n="covers.prepare"></button><button class="primary" id="covers-apply" data-i18n="covers.apply" disabled></button></footer>
+</dialog>
+<dialog id="engine-setup" aria-labelledby="setup-title" aria-describedby="setup-info">
+  <h1 id="setup-title" data-i18n="studio.setupTitle"></h1>
+  <p id="setup-info" data-i18n="studio.setupInfo"></p>
+  <p id="setup-custom" data-i18n="studio.setupCustom" hidden></p>
+  <progress id="setup-progress" max="100" aria-labelledby="setup-status" hidden></progress>
+  <p id="setup-status" role="status"></p>
+  <footer>
+    <button id="setup-offline" data-i18n="studio.addTools"></button>
+    <button id="setup-cancel" data-i18n="ui.cancel"></button>
+    <button id="setup-start" class="primary" data-i18n="studio.getTools"></button>
+  </footer>
+</dialog>
 <dialog id="receivers" aria-labelledby="receiver-title">
   <header><h1 id="receiver-title" data-i18n="ui.settingsAndReceivers">设置与接收端</h1><button id="dismiss" data-i18n="ui.back">返回</button></header>
   <section id="release-info">
@@ -58,6 +116,21 @@
   <label for="default-app" data-i18n="ui.defaultDestination">默认发送目标</label><select id="default-app"></select>
   <section><h2 data-i18n="ui.onlineProjects">在线工程</h2><div id="live" aria-live="polite"></div></section>
   <section id="apply-settings">
+    <label for="sbs-engine" data-i18n="studio.engine"></label>
+    <div id="engine-actions"><button id="tools-download" data-i18n="studio.getTools"></button><button id="tools-install" data-i18n="studio.addTools"></button></div>
+    <small id="tools-status" role="status"></small>
+    <input type="text" id="sbs-engine" placeholder="sbsrender.exe">
+      <label><input type="checkbox" id="auto-covers" checked><span data-i18n="auto.enabled"></span></label>
+      <small id="auto-status" role="status"></small>
+      <label><input type="checkbox" id="preview-discover" checked><span data-i18n="auto.discover"></span></label>
+      <div id="preview-options" hidden>
+        <label><input type="checkbox" id="preview-enabled"><span id="preview-label"></span></label>
+        <small id="preview-note" role="status"></small>
+        <button type="button" id="preview-organize" data-i18n="auto.organize"></button>
+        <button type="button" id="preview-open" data-i18n="auto.open" hidden></button>
+        <button type="button" id="preview-undo" data-i18n="auto.undo" hidden></button>
+      </div>
+    <label><input type="checkbox" id="view-first"><span data-i18n="studio.first"></span></label>
     <label for="repeat-mode" data-i18n="linked.mode"></label>
     <select id="repeat-mode">
       <option value="auto" data-i18n="linked.auto"></option>
@@ -97,5 +170,8 @@
     <button id="resource-confirm" class="primary" hidden></button>
   </footer>
 </dialog>
-<script src="locale.js"></script><script src="matching.js"></script><script src="sender.js"></script><script src="grid.js"></script><script src="receivers.js"></script><script src="resources.js"></script><script src="picker.js"></script><script src="plugin.js"></script>
+<script src="locale.js"></script><script src="matching.js"></script><script src="sender.js"></script><script src="grid.js"></script><script src="receivers.js"></script><script src="resources.js"></script><script src="picker.js"></script>
+<script src="material-plan.js"></script><script src="integration-tools.js"></script><script src="sbsar.js"></script><script src="studio-models.js"></script><script src="material-viewer.js"></script>
+<script src="cover-history.js"></script><script src="studio-covers.js"></script><script src="material-editor.js"></script>
+<script src="preview-folders.js"></script><script src="auto-covers.js"></script><script src="plugin.js"></script>
 </body></html>

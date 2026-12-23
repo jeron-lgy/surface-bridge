@@ -1,5 +1,9 @@
 # Surface Bridge
 
+**SBSAR 封面与整理**　新分类的同名配图可自动移入直属 Preview。Eagle 封面面板支持选图、保存当前视角、锁定与恢复。选中分类后可在「设置与接收端」查看归档选项和撤销上批整理。详见[使用说明](docs/releases/v2.0.0-dev.md#分类内的-preview-子文件夹)。
+
+**2.0.0 开发版**　新增普通 PBR 与 SBSAR 共用的 3D 材质球、参数编辑和 PNG 导出。打开 SBSAR 时自动检查引擎，缺少时可一键安装 Adobe Integration Tools 3.1.0，无需安装 Designer。已装的 `sbsrender.exe` 仍可使用。详见[开发版使用说明与限制](docs/releases/v2.0.0-dev.md)。下方 1.5.2 说明仍供已发布版本用户参考。
+
 把 Eagle 中的 PBR 材质发送到 Cinema 4D（Octane、Redshift）或 Blender（Cycles、EEVEE）。支持选材、连续试材、材质复用和工程贴图管理。适用于 Windows。
 
 [下载最新版](https://github.com/jeron-lgy/surface-bridge/releases/latest) · [全部更新日志](https://github.com/jeron-lgy/surface-bridge/releases) · [反馈问题](https://github.com/jeron-lgy/surface-bridge/issues)

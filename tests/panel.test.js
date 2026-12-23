@@ -23,6 +23,7 @@ function panel(items, children = []) {
         document:{getElementById:id=>controls[id],createElement:element,body},
         window:{addEventListener(key,handler){this[key]=handler;}}, setTimeout, clearTimeout,
         SurfaceLocale:require("../eagle/locale"),TextureMaps:require("../eagle/matching"),
+        MaterialPlan:require("../eagle/material-plan"),
         BridgeResources:require("../eagle/resources"),
         createMaterialPicker(...args) {
             getPicture=args[3];
@@ -207,6 +208,34 @@ test("picking first is optional and does not send the highlighted card until req
     await controls["pick-send"].click();
     assert.equal(calls.length,2);
     assert.equal(calls[1].tracking.source.folder,"C");
+});
+
+test("preview opens without dispatch and sends only the reviewed PBR folder",async()=>{
+    const {context,run,calls,controls}=trialFixture();
+    let editor;
+    context.MaterialEditor={open(opts){editor=opts;controls.studio.open=true;}};
+    context.EagleGrid.read=async()=>["Wood"];
+    controls["pick-default"].checked=true;
+    controls["pick-default"].onchange();
+    await run();
+    await controls["pick-view"].click();
+    assert.equal(calls.length,0);
+    assert.equal(editor.groups[0].sourceFolder.id,"C");
+    controls.studio.open=false;
+    editor.onClose();
+    await editor.sendPbr(editor.groups[0],await context.EagleOctane.selectTarget());
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].tracking.source.folder,"C");
+});
+
+test("SBSAR item selection precedes folder fallback and never automatically sends", async()=>{
+    const {context,run,calls}=panel({root:["Steel_basecolor"]});
+    context.eagle.item.getSelected=async()=>[{filePath:"D:/wood.sbsar",name:"Wood"}];
+    let editor;
+    context.MaterialEditor={open(opts){editor=opts;}};
+    await run();
+    assert.equal(editor.archives[0].name,"Wood");
+    assert.equal(calls.length,0);
 });
 
 test("unreadable grid never sends and duplicate names are picked by ID",async()=>{

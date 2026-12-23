@@ -1278,7 +1278,7 @@ def apply_variant(doc, mat, token, root, request):
 # Only for the local test build. Replace with assigned Maxon IDs before public release.
 PANEL_ID = 1000009
 FIND_ID = 1000010
-RECEIVER_VERSION = "1.5.2"
+RECEIVER_VERSION = "2.0.0"
 SAVE_PROJECT = 12098
 
 

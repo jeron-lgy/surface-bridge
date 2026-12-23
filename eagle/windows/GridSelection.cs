@@ -6,7 +6,8 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Accessibility;
 
-// Only the folder cards in Eagle's main window participate in this lookup.
+// Restrict lookups to Eagle's main grid. No input simulation or host process injection.
+// View snapshots contain only geometry and item IDs. Never copy a user's search text.
 internal static class GridSelection
 {
     [DllImport("oleacc")]
@@ -32,14 +33,26 @@ internal static class GridSelection
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int GetAttributes(IntPtr self, [MarshalAs(UnmanagedType.BStr)] out string attributes);
 
-    private static string Attributes(IAccessible node)
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int ScrollToPoint(IntPtr self, int coordinateType, int x, int y);
+    [DllImport("user32")] private static extern uint GetDpiForWindow(IntPtr window);
+    [DllImport("user32")] private static extern bool IsIconic(IntPtr window);
+
+    private static IntPtr Accessible2(IAccessible node)
     {
         var service = node as IServiceProvider;
         var accessible = typeof(IAccessible).GUID;
         var ia2 = new Guid("E89F726E-C4F4-4C19-BB19-B647D7FA8478");
         IntPtr instance;
         if (service == null || service.QueryService(ref accessible, ref ia2, out instance) != 0)
-            return "";
+            return IntPtr.Zero;
+        return instance;
+    }
+
+    private static string Attributes(IAccessible node)
+    {
+        IntPtr instance = Accessible2(node);
+        if (instance == IntPtr.Zero) return "";
         try
         {
             // IAccessible2 derives from IAccessible. Slot 45 is its get_attributes method.
@@ -51,9 +64,9 @@ internal static class GridSelection
         finally { Marshal.Release(instance); }
     }
 
-    private static IEnumerable<IAccessible> Children(IAccessible node)
+    private static IEnumerable<IAccessible> Children(IAccessible node, int limit = Int32.MaxValue)
     {
-        int count = node.accChildCount;
+        int count = Math.Min(limit, node.accChildCount);
         if (count == 0) return Enumerable.Empty<IAccessible>();
         var children = new object[count];
         int fetched;
@@ -103,8 +116,123 @@ internal static class GridSelection
         return String.IsNullOrEmpty(name) ? String.Concat(Children(label).Select(c => c.get_accName(0))) : name;
     }
 
-    private static int Run()
+    private static IAccessible FindPanel(IAccessible node, int depth)
     {
+        if (depth > 18) return null;
+        string id = Field(Attributes(node),"id");
+        if (id == "list-content-panel") return node;
+        if (id.Length > 0 && id != "main-app") return null;
+        foreach (var child in Children(node))
+        {
+            if (id == "main-app" && Field(Attributes(child), "id") != "list-content-panel") continue;
+            var panel = FindPanel(child, depth + 1);
+            if (panel != null) return panel;
+        }
+        return null;
+    }
+
+    private struct Bounds
+    {
+        public int X, Y, W, H;
+        public Bounds(IAccessible node)
+        {
+            node.accLocation(out X, out Y, out W, out H, 0);
+        }
+    }
+
+    private static IAccessible ById(IAccessible parent, string id)
+    {
+        return Children(parent, 24).FirstOrDefault(n => Field(Attributes(n), "id") == id);
+    }
+
+    private static bool PlainView(IAccessible panel)
+    {
+        var bar = Children(panel, 12).FirstOrDefault(n => HasClass(Attributes(n), "toolbar"));
+        if (bar == null) return false;
+        bool empty = false;
+        foreach (var button in Children(bar, 24))
+        {
+            var attrs = Attributes(button);
+            if (HasClass(attrs, "filter-btn") &&
+                    Children(button, 6).Any(c => HasClass(Attributes(c), "badge"))) return false;
+            if (!HasClass(attrs, "search-wrap")) continue;
+            var search = ById(button, "search");
+            empty = search != null && HasClass(Attributes(search), "ng-empty") &&
+                (Convert.ToInt32(search.get_accState(0)) & 4) == 0; // STATE_SYSTEM_FOCUSED
+        }
+        return empty;
+    }
+
+    private static int ProtectedView()
+    {
+        Console.WriteLine("protected");
+        return 0;
+    }
+
+    // The subfolder header scrolls with the grid. Use it as the origin even
+    // when the first rows of a virtualized grid have disappeared.
+    private static int View(IntPtr window, IAccessible panel, string[] args)
+    {
+        if (IsIconic(window) || !PlainView(panel)) return ProtectedView();
+        var box = ById(panel, "box-container");
+        if (box == null) return ProtectedView();
+        var header = ById(box, "sub-folder-container");
+        var list = ById(box, "box-list");
+        if (header == null || list == null) return ProtectedView();
+        var groups = Children(header, 8).FirstOrDefault(n => HasClass(Attributes(n), "sub-folder-list"));
+        if (groups != null && (groups.accChildCount > 128 ||
+                Children(groups, 128).Any(c => HasClass(Attributes(c), "selected")))) return ProtectedView();
+        var viewport = new Bounds(box);
+        var origin = new Bounds(header);
+        int dpi = (int)GetDpiForWindow(window);
+        if (viewport.W <= 0 || viewport.H <= 0 || dpi < 48 || origin.H <= 0) return ProtectedView();
+        int top = origin.Y - viewport.Y;
+        var layout = String.Join("-", window.ToInt64(), viewport.W, viewport.H, dpi);
+        var cards = new Dictionary<string, int>();
+        var count = list.accChildCount;
+        foreach (var node in Children(list, 256))
+        {
+            var id = Field(Attributes(node), "id");
+            if (!id.StartsWith("box-", StringComparison.Ordinal) || id.Length <= 4 ||
+                !id.Substring(4).All(c => Char.IsLetterOrDigit(c) || c == '-' || c == '_')) continue;
+            var rect = new Bounds(node);
+            if (rect.H > 0 && rect.W > 0) cards[id.Substring(4)] = rect.Y - viewport.Y;
+        }
+        if (list.accChildCount != count || new Bounds(header).Y != origin.Y || !PlainView(panel))
+            return ProtectedView();
+        if (args[0] == "--view")
+        {
+            Console.WriteLine("ready {0} {1} {2} {3}", layout, top, viewport.H, count);
+            foreach (var card in cards) Console.WriteLine("{0} {1}", card.Key, card.Value);
+            return 0;
+        }
+        // Only reposition the same layout, at its reset position, with the
+        // same surviving item in it. Cancel if the user has already scrolled.
+        int previous, wanted, current;
+        if (args.Length != 5 || args[1] != layout || top < 0 || !Int32.TryParse(args[2],out previous) ||
+            !Int32.TryParse(args[4],out wanted) || !cards.TryGetValue(args[3],out current))
+            return ProtectedView();
+        int target = top + wanted - current;
+        if (previous >= 0 || target >= top || target < -10000000) return ProtectedView();
+        IntPtr instance = Accessible2(header);
+        if (instance == IntPtr.Zero) return ProtectedView();
+        try
+        {
+            // IAccessible2::scrollToPoint, parent-relative DIPs. This affects
+            // only the grid viewport and does not change the focused control.
+            var address = Marshal.ReadIntPtr(Marshal.ReadIntPtr(instance), 33 * IntPtr.Size);
+            var scroll = (ScrollToPoint)Marshal.GetDelegateForFunctionPointer(address, typeof(ScrollToPoint));
+            int result = scroll(instance, 1, 0, (int)Math.Round(target * 96.0 / dpi));
+            Console.WriteLine(result == 0 ? "restored" : "protected");
+            return 0;
+        }
+        finally { Marshal.Release(instance); }
+    }
+
+    private static int Run(string[] args)
+    {
+        bool view = args.Length != 0;
+        if (view && args[0] != "--view" && args[0] != "--restore") return 1;
         var pids = new HashSet<int>(Process.GetProcessesByName("Eagle").Select(p => p.Id));
         var windows = new List<IntPtr>();
         EnumWindows(delegate(IntPtr handle, IntPtr unused) {
@@ -120,16 +248,19 @@ internal static class GridSelection
         }, IntPtr.Zero);
         var iid = typeof(IAccessible).GUID;
         IAccessible list = null;
+        IntPtr main = IntPtr.Zero;
         foreach (var window in windows)
         {
             IAccessible root;
             if (AccessibleObjectFromWindow(window, 0xfffffffc, ref iid, out root) != 0) continue;
-            var candidate = FindList(root, 0);
+            var candidate = view ? FindPanel(root, 0) : FindList(root, 0);
             if (candidate == null) continue;
             if (list != null) return 1;
             list = candidate;
+            main = window;
         }
         if (list == null) return 1;
+        if (view) return View(main, list, args);
         var cards = Children(list).Select(c => new { Node = c, Attributes = Attributes(c) })
             .Where(c => HasClass(c.Attributes, "sub-folder")).ToList();
         if (cards.Count == 0) return 1;
@@ -143,9 +274,9 @@ internal static class GridSelection
         return 0;
     }
 
-    [STAThread] private static int Main()
+    [STAThread] private static int Main(string[] args)
     {
-        try { return Run(); }
+        try { return Run(args); }
         catch (Exception e) { Console.Error.WriteLine(e.Message); return 1; }
     }
 }

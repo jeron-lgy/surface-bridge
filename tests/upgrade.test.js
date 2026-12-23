@@ -126,7 +126,8 @@ test("official tag resource updates switch with the receiver, preserve user file
     await fs.appendFile(path.join(bundle,"packages",file),"\n// next version\n");
     const script=path.join(bundle,"packages","EagleOctane.pyp");
     const original=await fs.readFile(script,"utf8");
-    await fs.writeFile(script,original.replace(/^RECEIVER_VERSION = ".*"/m,'RECEIVER_VERSION = "2.0.0"'));
+    const nextMajor=Number(require("../eagle/manifest.json").version.split(".")[0])+1;
+    await fs.writeFile(script,original.replace(/^RECEIVER_VERSION = ".*"/m,'RECEIVER_VERSION = "'+nextMajor+'.0.0"'));
     await fs.writeFile(path.join(fresh.tree,"custom.txt"),"keep");
     const plan=await planInstall(app,dir,bundle);
     assert.equal(plan.status,"update");

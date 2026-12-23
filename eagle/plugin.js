@@ -3,7 +3,7 @@ const t = SurfaceLocale.t;
 const el = id => document.getElementById(id);
 const labels = TextureMaps.definitions;
 let folders = [], rows = [], busy = false, chosenSize = "";
-let pluginPath, offeredFolders = [];
+let pluginPath, autoCovers, offeredFolders = [];
 let sourceLibrary = "";
 const repeatPreference = "surfaceBridge.repeat";
 const libraryKey = () => EagleOctane.libraryKey(eagle.library?.path);
@@ -15,7 +15,7 @@ const picker = createMaterialPicker(document,()=>localStorage,t,materialCover,ch
 },folder=>{
     pickScope.initial = [folder];
     return openFolder(folder);
-});
+},folder=>{ pickScope.initial=[folder];return openFolder(folder,true,false,true); });
 
 // Some Eagle versions omit coverId from the folder objects returned to plugins.
 // Read the local folder tree once per run and keep only the ID pairs.
@@ -75,6 +75,28 @@ let installedVersion;
 eagle.onPluginCreate(plugin => {
     pluginPath = plugin.path;
     SurfaceLocale.apply(document, plugin.path);
+    if (eagle.item?.get && eagle.item?.getById && !autoCovers) {
+        const toggle=el("auto-covers");
+        autoCovers=AutoCovers.create({
+            storage:localStorage,library:libraryKey,plugin:pluginPath,watch:AutoCovers.watchLibrary,
+            preview:(...args)=>PreviewFolders.create(...args,pluginPath),
+            getItems:()=>eagle.item.get({ext:"sbsar",fields:["id","ext","name","importedAt","folders","isDeleted"]}),
+            paused:()=>installing || el("engine-setup").open || el("covers-dialog").open ||
+                (el("studio").open && !el("preview-progress").hidden),
+            status:(key,args)=>{el("auto-status").textContent=t(`auto.${key}`,args);}
+        });
+        toggle.checked=autoCovers.enabled();
+        toggle.onchange=()=>autoCovers.setEnabled(toggle.checked);
+        window.addEventListener("storage",e=>{
+            if(e.key==="surfaceBridge.autoCovers"){
+                toggle.checked=autoCovers.enabled();
+                autoCovers.reset();
+            }
+        });
+        eagle.onLibraryChanged?.(()=>autoCovers.reset());
+        window.addEventListener("beforeunload",()=>autoCovers.stop(),{once:true});
+        autoCovers.reset();
+    }
     try {
         const manifest = require("path").join(plugin.path,"manifest.json");
         installedVersion = JSON.parse(require("fs").readFileSync(manifest,"utf8")).version;
@@ -83,7 +105,7 @@ eagle.onPluginCreate(plugin => {
     return syncTheme();
 });
 eagle.onThemeChanged(syncTheme);
-el("close").onclick = () => window.close();
+el("close").onclick = () => eagle.window?.hide ? eagle.window.hide() : window.close();
 
 function display(state, status, message = "") {
     document.body.dataset.state = state;
@@ -520,6 +542,8 @@ window.addEventListener?.("keydown", event => {
     if (id) { event.preventDefault(); el(id).click(); }
 });
 function endTrialOnClose() {
+    if (el("studio").open) el("studio").close();
+    if (el("receivers").open) el("receivers").close();
     picker.stop();
     ++trialGeneration;
     if (trial || el("manage").disabled) releaseTrial();
@@ -549,7 +573,32 @@ async function folderRows(folder) {
         return {rows, children};
 }
 
-async function openFolder(folder, push = true, implicit = false) {
+function openStudio(name,archives,groups=[]) {
+    busy=true;
+    display("ready",t("studio.preview"),name);
+    const checkLibrary=()=>{
+        if (sourceLibrary!==libraryKey()) throw new Error(t("linked.wrongLibrary"));
+    };
+    return MaterialEditor.open({name,archives,groups,plugin:pluginPath,checkLibrary,
+        onClose:()=>{busy=false;if (pickScope) showPicker();else display("home",t("ui.sendMaterial"));},
+        sendPbr:(group,target)=>{
+            folders=[group.sourceFolder];rows=group.rows;chosenSize=group.size?sizeLabel(group.size):"";
+            return send(target);
+        }});
+}
+el("open-archive").onclick=async()=>{
+    if (busy || trial || installing) return;
+    busy=true;
+    try {
+        const file=await MaterialEditor.choose();
+        if (!file) return;
+        folders=[];rows=[];pickScope=null;chosenSize="";sourceLibrary=libraryKey();
+        const name=require("path").parse(file).name;
+        await openStudio(name,[{filePath:file,name}]);
+    } catch (e) {display("error",t("studio.invalid"),e.message);}
+    finally {if (!el("studio").open) busy=false;}
+};
+async function openFolder(folder, push = true, implicit = false, previewFirst = false) {
     if (busy || trial) return;
     reviewTarget = null;
     if (push) folders.push(folder);
@@ -564,6 +613,12 @@ async function openFolder(folder, push = true, implicit = false) {
         const plan = TextureMaps.build(rows);
         const sizes = TextureMaps.resolutionGroups(rows);
         busy = false;
+        if (previewFirst || localStorage.getItem("surfaceBridge.viewFirst")==="true" ||
+            rows.some(r=>/\.sbsar$/i.test(r.item.filePath))) {
+            const {archives,groups}=MaterialPlan.sources(rows);
+            if (archives.length || groups.length)
+                return await openStudio(folder.name,archives,groups.map(group=>({...group,sourceFolder:folder})));
+        }
         if (sizes.some(group => group.roles.length) && (sizes.length > 1 || sizes.some(group => group.mismatch))) {
             offerSizes(sizes);
         } else if (implicit && !children.length && !Object.keys(plan.maps).length) {
@@ -675,7 +730,7 @@ el("pick-open").onclick = async()=>{
 };
 
 async function runImport(forcePicker = false) {
-    if (installing || trial || resourceDialog.open) return;
+    if (installing || trial || resourceDialog.open || el("studio").open) return;
     if (receiverDialog.open && !busy) receiverDialog.close();
     if (busy) return;
     coverIndex = null;
@@ -688,6 +743,14 @@ async function runImport(forcePicker = false) {
         reviewTarget = null;
         pickScope = null;
         folders = []; rows = [];
+        if (!forcePicker && eagle.item.getSelected) {
+            const items=await eagle.item.getSelected().catch(()=>[]);
+            const archives=items.filter(MaterialPlan.isArchive);
+            if (archives.length && items.every(item=>MaterialPlan.isArchive(item) || /^(png|jpe?g|webp)$/i.test(item.ext))) {
+                if (sourceLibrary!==libraryKey()) throw new Error(t("linked.wrongLibrary"));
+                return await openStudio(archives[0].name,archives);
+            }
+        }
         const names = await EagleGrid.read(pluginPath || eagle.plugin?.path);
         let parents = [];
         try { parents = await readSelection(); } catch { /* use unique library paths */ }
@@ -732,7 +795,7 @@ async function runImport(forcePicker = false) {
             }
         }
     } catch (error) {display("error",t("plugin.importIncomplete"),error.message);}
-    finally {busy = false;el("back").hidden=folders.length<2;}
+    finally {busy = !!el("studio").open;el("back").hidden=folders.length<2;}
 }
 el("manual").onclick = chooseFolderManually;
 el("read-again").onclick = () => runImport();
@@ -1174,8 +1237,139 @@ async function showReceipts() {
     } catch(e) { panel.hidden=false; list.textContent=e.message; }
 }
 el("receipt-refresh").onclick = showReceipts;
+async function showEngine() {
+    if(typeof Substance==="undefined") return;
+    const status=el("tools-status");
+    const custom=localStorage.getItem("surfaceBridge.engine");
+    try {
+        const runtime=await Substance.engine(custom,new AbortController().signal);
+        status.textContent=runtime.label+" · "+runtime.exe;
+    } catch(e) {status.textContent=e.message;}
+}
+el("sbs-engine").onchange=()=>{
+    localStorage.setItem("surfaceBridge.engine",el("sbs-engine").value.trim().replace(/^"|"$/g,""));
+    void showEngine();
+};
+el("tools-download").onclick=async()=>{if(await MaterialEditor.setupEngine("download")) await showEngine();};
+el("tools-install").onclick=async()=>{if(await MaterialEditor.setupEngine("offline")) await showEngine();};
+el("view-first").onchange=()=>localStorage.setItem("surfaceBridge.viewFirst",String(el("view-first").checked));
+let previewGeneration=0;
+async function previewSettings() {
+    const generation=++previewGeneration;
+    const options=el("preview-options"),toggle=el("preview-enabled"),button=el("preview-organize");
+    const key=libraryKey(),note=el("preview-note");
+    options.hidden=true;
+    if(!autoCovers || !key || !eagle.folder?.getSelected)return;
+    const discover=el("preview-discover");
+    discover.checked=PreviewFolders.discovery(key).enabled;
+    discover.onchange=()=>{
+        if(key===libraryKey())PreviewFolders.discovery(key,discover.checked);
+    };
+    const selected=await readSelection();
+    if(generation!==previewGeneration || selected.length!==1 || key!==libraryKey() || PreviewFolders.isPreview(selected[0]))return;
+    const {id,name}=selected[0],paths=PreviewFolders.files(key,id);
+    const cfg=PreviewFolders.read(paths.config,null);
+    let pending=null,undoPlan=null;
+    const undo=el("preview-undo"),open=el("preview-open");
+    const check=()=>{
+        if(key!==libraryKey())throw Error(t("linked.wrongLibrary"));
+        if(generation!==previewGeneration)throw Error(t("auto.changed"));
+    };
+    const currentFolder=async()=>{
+        const active=await readSelection();
+        check();
+        if(active.length!==1 || active[0].id!==id)throw Error(t("auto.changed"));
+    };
+    const reset=()=>{
+        pending=undoPlan=null;
+        button.textContent=t("auto.organize");
+        undo.textContent=t("auto.undo");
+        undo.hidden=!PreviewFolders.lastBatch(key,id);
+    };
+    function disable(value) {
+        open.disabled=undo.disabled=toggle.disabled=button.disabled=value;
+    }
+    options.hidden=false;
+    disable(false);
+    open.hidden=true;
+    el("preview-label").textContent=t("auto.preview",{name});
+    toggle.checked=!!cfg?.enabled;
+    note.textContent=t("auto.previewHint");
+    reset();
+    const getChild=()=>PreviewFolders.folder(id,PreviewFolders.read(paths.state,{})?.child);
+    open.onclick=async()=>{
+        try {
+            await currentFolder();
+            const child=await getChild();
+            if(!child)throw Error(t("auto.changed"));
+            check();
+            await eagle.folder.open(child);
+            receiverDialog.close();
+        } catch(e){note.textContent=e.message;}
+    };
+    undo.onclick=async()=>{
+        disable(true);
+        try {
+            await currentFolder();
+            const batch=PreviewFolders.lastBatch(key,id);
+            if(!batch)throw Error(t("auto.changed"));
+            if(undoPlan!==batch.signature) {
+                reset();undoPlan=batch.signature;
+                note.textContent=t("auto.undoReview",{n:batch.rows.length,name});
+                undo.textContent=t("auto.undoConfirm");
+                return;
+            }
+            note.textContent=t("auto.undoing");
+            const grid=EagleGrid.refresh(check,()=>false,{pluginPath});
+            const result=await PreviewFolders.undo(key,id,undoPlan,check,grid);
+            note.textContent=t("auto.undone",result);
+            reset();
+        } catch(e){reset();note.textContent=e.message;}
+        finally {disable(false);}
+    };
+    async function configure(organize) {
+        disable(true);
+        try {
+            undoPlan=null;undo.textContent=t("auto.undo");
+            await currentFolder();
+            if(!autoCovers.enabled() && (organize || toggle.checked))throw Error(t("auto.off"));
+            const rows=await eagle.item.get({folders:[id]});
+            await currentFolder();
+            const next=PreviewFolders.configuration(key,id,rows,organize);
+            if(organize) {
+                const n=Object.keys(next.existing).length;
+                const signature=JSON.stringify(Object.entries(next.existing).sort());
+                if(!n || pending!==signature) {
+                    pending=signature;
+                    note.textContent=t("auto.review",{n,name});
+                    button.textContent=t(n?"auto.confirm":"auto.organize");
+                    return;
+                }
+            }
+            next.enabled=organize || toggle.checked;
+            PreviewFolders.write(paths.config,next);
+            pending=null;
+            button.textContent=t("auto.organize");
+            note.textContent=t(next.enabled?"auto.watching":"auto.stopped",{name});
+        } catch(e){note.textContent=e.message;}
+        finally {
+            disable(false);
+            toggle.checked=!!PreviewFolders.read(paths.config,null)?.enabled;
+        }
+    }
+    toggle.onchange=()=>{pending=null;button.textContent=t("auto.organize");void configure(false);};
+    button.onclick=()=>configure(true);
+    try {
+        const child=await getChild();
+        if(generation===previewGeneration && key===libraryKey() && child)open.hidden=false;
+    } catch {if(generation===previewGeneration)note.textContent=t("auto.invalidPreview");}
+}
 async function openSettings() {
     if (installing || trial) return;
+    el("sbs-engine").value=localStorage.getItem("surfaceBridge.engine") || "";
+    void previewSettings().catch(e=>console.warn(e.message));
+    void showEngine();
+    el("view-first").checked=localStorage.getItem("surfaceBridge.viewFirst")==="true";
     el("repeat-mode").value = localStorage.getItem(repeatPreference) || "auto";
     el("locate-result").textContent = "";
     for (const host of ["c4d", "blender"]) {

@@ -1,5 +1,5 @@
 // Selection is local to this panel. Folder IDs preserve both order and identity across searches.
-function createMaterialPicker(doc, storage, t, getPicture, onTry, onSend) {
+function createMaterialPicker(doc, storage, t, getPicture, onTry, onSend, onView) {
     const el = id => doc.getElementById("pick-"+id);
     const grid = el("grid"), search = el("search"), only = el("only");
     const preference = "surfaceBridge.pickFirst";
@@ -15,6 +15,7 @@ function createMaterialPicker(doc, storage, t, getPicture, onTry, onSend) {
         only.title = selectedOnly ? t("picker.all") : t("picker.only");
         el("clear").disabled = only.disabled = !selected.size;
         el("send").disabled = selected.size !== 1;
+        if (onView) el("view").disabled = selected.size !== 1;
         el("start").disabled = !selected.size;
         el("start").textContent = selected.size ? t("preview.start",{n:selected.size}) : t("picker.start");
         const order = new Map([...selected.keys()].map((id,i)=>[id,i+1]));
@@ -125,6 +126,7 @@ function createMaterialPicker(doc, storage, t, getPicture, onTry, onSend) {
     };
     el("start").onclick = ()=>selected.size && onTry([...selected.values()]);
     el("send").onclick = ()=>selected.size === 1 && onSend(selected.values().next().value);
+    if (onView) el("view").onclick = ()=>selected.size === 1 && onView(selected.values().next().value);
 
     function show(folders, initial) {
         choices = folders;

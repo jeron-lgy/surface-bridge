@@ -1,7 +1,7 @@
 {
   "id": "e885d998-7a93-46b4-a386-1d4856284b4b",
   "name": "{{manifest.name}}",
-  "version": "1.5.2",
+  "version": "2.0.0",
   "description": "{{manifest.description}}",
   "platform": "win",
   "arch": "all",
@@ -13,12 +13,14 @@
     "Blender",
     "发送材质",
     "材质",
-    "PBR"
+    "PBR",
+    "SBSAR"
   ],
   "main": {
+    "serviceMode": true,
     "url": "index.html",
-    "width": 680,
-    "height": 420,
+    "width": 880,
+    "height": 560,
     "minWidth": 360,
     "minHeight": 230,
     "resizable": true,
