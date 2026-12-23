@@ -218,6 +218,11 @@ body[data-state="picking"] #message {margin:3px 0 8px 18px;font-size:12px;color:
 #covers-rows select {max-width:100%;font-weight:400;margin-top:5px;font-size:12px;padding:3px 6px}
 #covers-rows small:not(:empty) {margin-top:3px}
 #covers-dialog footer {margin-top:0}
+#cache-panel {margin:8px 0;font-size:12px}
+#cache-panel summary {cursor:pointer}
+#cache-panel small {display:block;line-height:1.6;margin:6px 0}
+#cache-panel button {font-size:12px;padding:4px 7px}
+#cache-log {white-space:pre-wrap;overflow-wrap:anywhere;max-height:112px;overflow:auto;color:var(--muted)}
 @media(max-width:740px){#view-tag {max-width:40%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}#studio header{flex-wrap:wrap}}
 #flat-preview {position:absolute;inset:36px 12px 38px;display:grid;place-items:center}
 #flat-preview img {width:100%;height:100%;min-height:0;object-fit:contain;position:absolute}

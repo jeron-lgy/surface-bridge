@@ -340,6 +340,19 @@
     "import": "导入材质"
   },
   "auto": {
+    "invalidSettings": "自动识别配置损坏，已暂停新分类识别。已有分类继续运行。",
+    "invalidFolder": "「{{name}}」的配置异常，已暂停该分类的整理。原配置保留。",
+    "refreshGrid": "整理后自动刷新网格并尽量保持浏览位置（Eagle 4）",
+    "maintenance": "缓存管理与本机诊断",
+    "cache": "可再生成的预览 {{preview}} MB · 本库封面历史 {{history}} MB",
+    "freed": "已释放 {{mb}} MB",
+    "clean": "清理旧缓存",
+    "confirmClean": "确认清理",
+    "cleanHint": "清理超过 24 小时的临时预览和本库超过 30 天且未被引用的封面备份。保留可恢复版本、正式材质和工程贴图。",
+    "retry": "重试失败任务",
+    "retrying": "已重新排队 {{n}} 个失败任务，后台将复查分类。",
+    "log": "本机最近异常记录（时间、步骤、ID、错误类型）",
+    "noErrors": "暂无异常记录",
     "standby": "此库已有自动缩略图服务运行，当前窗口待命。",
     "enabled": "导入 SBSAR 时自动生成 Eagle 缩略图",
     "discover": "新导入的 SBSAR 文件夹自动整理同名配图到 Preview",
@@ -366,6 +379,7 @@
     "failed": "后台封面出错 · {{message}}"
   },
   "covers": {
+    "suggestion": "相似名称 · 请核对",
     "pause": "完成当前项后暂停",
     "resume": "继续",
     "stop": "取消剩余任务",

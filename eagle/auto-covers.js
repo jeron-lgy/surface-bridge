@@ -8,7 +8,7 @@ const AutoCovers=(()=>{
         try {
             const dir=require("path").join(root,"images");
             const watcher=require("fs").watch(dir,{persistent:false},(event,file)=>{
-                if(event==="rename" && (!file || /\.info$/i.test(file)))wake();
+                if(event==="rename" && (!file || /\.info$/i.test(file)))wake(file?.replace(/\.info$/i,""));
             });
             watcher.on("error",()=>watcher.close());
             signal.addEventListener("abort",()=>watcher.close(),{once:true});
@@ -58,8 +58,8 @@ const AutoCovers=(()=>{
         const rows=await StudioCovers.siblings(items);
         if(items.some(item=>item.folders?.length===0))rows.push(...await eagle.item.get({isUnfiled:true}));
         check();
-        const index=StudioCovers.imageIndex(rows);
-        const plans=new Map(items.map(item=>[item.id,{item,file:StudioCovers.match(item,index,true)?.filePath}]));
+        const matcher=typeof CoverMatcher==="undefined"?require("./cover-matcher"):CoverMatcher;
+        const plans=matcher.automatic(items,rows);
         await preview?.prefer(plans,rows);
         return plans;
     }
@@ -67,24 +67,30 @@ const AutoCovers=(()=>{
         if(!file)return null;
         try {return await StudioCovers.encodeFile(file);} catch {return null;}
     }
-    async function make(id,plugin,signal,check,plan,preview) {
+    async function make(id,plugin,signal,check,plan,preview,key) {
         check();
         const item=plan?.item || await eagle.item.getById(id);
         if(!item)throw Error(SurfaceLocale.t("covers.unavailableItem"));
         if(!MaterialPlan.isArchive(item) || preview?.locked?.(id) || await StudioCovers.thumbnail(item))return;
-        function writable() {
-            check();
-            if(preview?.locked?.(id))throw Error(SurfaceLocale.t("covers.locked"));
+        const fs=require("fs").promises;
+        const history=typeof CoverHistory==="undefined"?require("./cover-history"):CoverHistory;
+        async function publish(candidate,bytes,kind) {
+            const source=candidate?.source;
+            const validate=async()=>{
+                if(!source)return;
+                const fresh=await eagle.item.getById(source.id);
+                if(!fresh || fresh.isDeleted || fresh.filePath!==source.filePath || fresh.name!==source.name ||
+                    fresh.modifiedAt!==source.modifiedAt || JSON.stringify(fresh.folders)!==JSON.stringify(source.folders))
+                    throw Error(SurfaceLocale.t("covers.protected"));
+            };
+            const result=await history.commit({key,item,bytes,check,validate,kind,sourceId:source?.id});
+            await preview?.written(item,candidate?.file || null,bytes,result,kind);
         }
         if(plan?.file) {
             const bytes=await encode(plan.file);
             if(!bytes)return "render";
-            check();
-            await StudioCovers.apply(item,plan.file,writable,bytes);
-            await preview?.written(item,plan.file,bytes);
-            return;
+            return publish(plan,bytes,"paired");
         }
-        const fs=require("fs").promises;
         const stamp=async()=>{const stat=await fs.stat(item.filePath);return [stat.size,stat.mtimeMs].join("-");};
         const before=await stamp();
         let file,error;
@@ -99,13 +105,12 @@ const AutoCovers=(()=>{
         }
         // Prefer a PNG that arrived during rendering, including when the engine failed.
         check();
-        const late=(await prepare([id],check,preview)).get(id)?.file;
-        const bytes=await encode(late);
+        const late=(await prepare([id],check,preview)).get(id);
+        const bytes=await encode(late?.file);
         if(!bytes && !file)throw error;
         if(before!==await stamp())throw Error(SurfaceLocale.t("covers.protected"));
         check();
-        const output=await StudioCovers.apply(item,bytes?late:file,writable,bytes);
-        await preview?.written(item,bytes?late:null,output);
+        await publish(bytes?late:null,bytes || await StudioCovers.encodeFile(file),bytes?"paired":"generated");
     }
     function create({storage,library,plugin,getItems,work=make,lookup=prepare,watch,status,preview,
                      paused=()=>false,now=Date.now,acquire=claim}) {
@@ -150,7 +155,10 @@ const AutoCovers=(()=>{
             const s={state,controller,save,check,key,nextScan:0,names:new Map(),
                 plans:new Map(),active:null,burstUntil:0,probeAt:0};
             s.preview=preview?.(key,check,id=>s.state.jobs.some(j=>j.id===id),paused);
-            watch?.(controller.signal,()=>{
+            s.preview?.observeConfig?.(controller.signal);
+            watch?.(controller.signal,id=>{
+                s.preview?.notify?.(id);
+                s.idle=0;
                 if(controller.signal.aborted)return;
                 const time=now();
                 // Coalesce a burst without continually postponing the first lookup.
@@ -161,6 +169,8 @@ const AutoCovers=(()=>{
                     if(!running)schedule(180);
                 }
             });
+            if(typeof BridgeMaintenance!=="undefined")
+                BridgeMaintenance.trim(check).catch(e=>BridgeMaintenance.record(key,"cache","startup",e));
             return s;
         }
         function waiting(s) {
@@ -173,19 +183,24 @@ const AutoCovers=(()=>{
         async function processJob(s,job,plan) {
             const {state,check}=s;
             try {
-                const result=await work(job.id,plugin,s.controller.signal,check,plan,s.preview);
+                const result=await work(job.id,plugin,s.controller.signal,check,plan,s.preview,s.key);
                 check();
                 if(result==="render") {
                     job.render=true;
                     job.due=Math.max(now(),job.renderAfter||0);
                     job.badImage=true;
-                } else state.jobs=state.jobs.filter(j=>j!==job);
+                } else {
+                    state.jobs=state.jobs.filter(j=>j!==job);
+                    if(state.failed?.includes(job.id))state.failed=state.failed.filter(id=>id!==job.id);
+                }
             } catch(e) {
                 check();
                 job.missing=e.code==="SB_ENGINE_MISSING";
                 job.attempts++;
                 if(!job.missing && job.attempts>=4) {
                     state.jobs=state.jobs.filter(j=>j!==job);
+                    if(typeof BridgeMaintenance!=="undefined")BridgeMaintenance.record(s.key,"cover",job.id,e);
+                    state.failed=[...new Set([...(state.failed||[]),job.id])].slice(-500);
                     s.failure=(s.names.get(job.id)||job.id)+" · "+e.message;
                 } else job.due=now()+(job.missing?60000:5000*2**job.attempts);
             } finally {s.plans.delete(job.id);}
@@ -270,8 +285,10 @@ const AutoCovers=(()=>{
                     check();
                     discover(state,items,now());
                     s.names=new Map(items.map(i=>[i.id,i.name]));
-                    if(!paused())s.preview?.scan(items);
-                    s.nextScan=now()+(now()<s.burstUntil?750:interval);
+                    if(!paused())s.preview?.scan(items,true);
+                    const active=state.jobs.length || s.preview?.hasWork?.() || now()<s.burstUntil;
+                    s.idle=active?0:(s.idle||0)+1;
+                    s.nextScan=now()+(now()<s.burstUntil?750:watch && s.idle>4?10000:interval);
                     save();
                 }
                 if(state.jobs.length && !paused())await batch(s);
@@ -291,7 +308,19 @@ const AutoCovers=(()=>{
                 schedule(delay);
             }
         }
-        return {enabled,setEnabled,reset,tick,stop(){closed=true;cancel();}};
+        function retry() {
+            const s=session;
+            if(!s)return 0;
+            s.check();
+            const known=new Set(s.state.ids),queued=new Set(s.state.jobs.map(j=>j.id));
+            const ids=(s.state.failed||[]).filter(id=>known.has(id) && !queued.has(id));
+            for(const id of ids)s.state.jobs.push({id,attempts:0,due:now(),renderAfter:now()});
+            s.state.failed=[];s.failure=null;
+            for(const job of s.state.jobs)if(job.missing)job.due=now();
+            s.preview?.retry?.();s.nextScan=0;s.save();schedule(0);
+            return ids.length;
+        }
+        return {enabled,setEnabled,reset,tick,retry,stop(){closed=true;cancel();}};
     }
     return {create,claim,discover,watchLibrary};
 })();

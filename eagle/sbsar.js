@@ -252,13 +252,28 @@ const Substance = (() => {
     }
     async function exportImages(result,folder,name,signal) {
         const label=name.replace(/[^\p{L}\p{N}_ -]/gu,"_").slice(0,58) || "Material";
-        const dir=path.join(folder,label+"_"+result.key.slice(0,8)+"_"+randomUUID().slice(0,6));
-        await fs.mkdir(dir);
-        for (const f of result.files) {
+        if(!result.files.length || !/^[a-f0-9]+$/i.test(result.key) ||
+            result.files.some(f=>!/^[-\w.$]+\.png$/i.test(f.name)))throw Error(t("studio.badOutput"));
+        signal.throwIfAborted();
+        const dir=path.join(folder,label+"_"+result.key.slice(0,8)+"_"+randomUUID().slice(0,12));
+        // Stage on the destination volume. Publish only a complete, verified set.
+        const temp=await fs.mkdtemp(path.join(folder,".sb-export-"));
+        let published=false;
+        try {
+            for(const f of result.files) {
+                signal.throwIfAborted();
+                const copy=path.join(temp,f.name);
+                const expected=f.digest || hash(await fs.readFile(f.path));
+                await fs.copyFile(f.path,copy,require("fs").constants.COPYFILE_EXCL);
+                if(hash(await fs.readFile(copy))!==expected)throw Error(t("studio.changed"));
+            }
             signal.throwIfAborted();
-            await fs.copyFile(f.path,path.join(dir,f.name),require("fs").constants.COPYFILE_EXCL);
+            await fs.rename(temp,dir);
+            published=true;
+            return dir;
+        } finally {
+            if(!published)await fs.rm(temp,{recursive:true,force:true,maxRetries:3});
         }
-        return dir;
     }
     return {parseInfo,enrich,engine,inspect,settings,dimensions,previewKey,parseResult,render,exportImages};
 })();

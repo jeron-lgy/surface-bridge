@@ -86,10 +86,14 @@ eagle.onPluginCreate(plugin => {
             status:(key,args)=>{el("auto-status").textContent=t(`auto.${key}`,args);}
         });
         toggle.checked=autoCovers.enabled();
-        toggle.onchange=()=>autoCovers.setEnabled(toggle.checked);
+        toggle.onchange=()=>{
+            autoCovers.setEnabled(toggle.checked);
+            el("covers-retry").disabled=!toggle.checked;
+        };
         window.addEventListener("storage",e=>{
             if(e.key==="surfaceBridge.autoCovers"){
                 toggle.checked=autoCovers.enabled();
+                el("covers-retry").disabled=!toggle.checked;
                 autoCovers.reset();
             }
         });
@@ -554,25 +558,6 @@ eagle.onPluginBeforeExit?.(endTrialOnClose);
 eagle.onPluginHide?.(endTrialOnClose);
 
 
-async function folderRows(folder) {
-        const rows = [];
-        if (sourceLibrary !== libraryKey()) throw new Error(t("linked.wrongLibrary"));
-        const children = (folder.children || []).filter(child =>
-            /^(?:1k|2k|4k|8k|16k|32k|512|1024|2048|4096|8192|16384|32768)$/i.test(child.name.trim()));
-        const seen = new Set();
-        for (const source of [folder, ...children]) {
-            const items = await eagle.item.get({folders:[source.id]});
-            const direct = items.filter(i => !Array.isArray(i.folders) || i.folders.includes(source.id));
-            for (const row of TextureMaps.analyse(folder, direct)) {
-                if (row.item.id && seen.has(row.item.id)) continue;
-                seen.add(row.item.id);
-                row.folderSize = TextureMaps.resolution(source.name);
-                rows.push(row);
-            }
-        }
-        return {rows, children};
-}
-
 function openStudio(name,archives,groups=[]) {
     busy=true;
     display("ready",t("studio.preview"),name);
@@ -641,52 +626,9 @@ async function openFolder(folder, push = true, implicit = false, previewFirst = 
 el("back").onclick = () => { if (!busy) {folders.pop(); void openFolder(current(),false);} };
 el("use-parent").onclick = () => { if (!busy) void openFolder(current(), false); };
 
-async function readSelection() {
-    let timer;
-    try {
-        return await Promise.race([
-            eagle.folder.getSelected(),
-            new Promise((_, reject) => {
-                timer = setTimeout(() => reject(new Error(t("plugin.eagleDidNotReturnTheSelectedFolder"))), 5000);
-            })
-        ]);
-    } finally {
-        clearTimeout(timer);
-    }
-}
-
-function libraryFolders() {
-    return new Promise((resolve, reject) => {
-        const request = require("http").get("http://127.0.0.1:41595/api/folder/list", response => {
-            let body = "";
-            response.setEncoding("utf8");
-            response.on("data", chunk => { body += chunk; });
-            response.on("error", reject);
-            response.on("end", () => {
-                try {
-                    const result = JSON.parse(body);
-                    if (result.status !== "success" || !Array.isArray(result.data))
-                        throw new Error(t("plugin.couldNotReadLibraryFolders"));
-                    resolve(result.data);
-                } catch (error) { reject(error); }
-            });
-        });
-        request.setTimeout(6000, () => request.destroy(new Error(t("plugin.libraryFolderRequestTimedOut"))));
-        request.on("error", reject);
-    });
-}
-
-async function folderChoices() {
-    const roots = await libraryFolders();
-    const choices = [];
-    function visit(folder, parentPath) {
-        const label = parentPath ? parentPath + " / " + folder.name : folder.name;
-        choices.push({ ...folder, displayPath: label });
-        for (const child of folder.children || []) visit(child, label);
-    }
-    for (const root of roots) visit(root, "");
-    return choices;
-}
+const {readSelection,folderChoices,folderRows,libraryFolders}=EagleSelection.create({
+    eagle,t,libraryKey,source:()=>sourceLibrary,TextureMaps,http:()=>require("http")
+});
 
 async function chooseFolderManually() {
     if (busy) return;
@@ -1253,121 +1195,12 @@ el("sbs-engine").onchange=()=>{
 el("tools-download").onclick=async()=>{if(await MaterialEditor.setupEngine("download")) await showEngine();};
 el("tools-install").onclick=async()=>{if(await MaterialEditor.setupEngine("offline")) await showEngine();};
 el("view-first").onchange=()=>localStorage.setItem("surfaceBridge.viewFirst",String(el("view-first").checked));
-let previewGeneration=0;
-async function previewSettings() {
-    const generation=++previewGeneration;
-    const options=el("preview-options"),toggle=el("preview-enabled"),button=el("preview-organize");
-    const key=libraryKey(),note=el("preview-note");
-    options.hidden=true;
-    if(!autoCovers || !key || !eagle.folder?.getSelected)return;
-    const discover=el("preview-discover");
-    discover.checked=PreviewFolders.discovery(key).enabled;
-    discover.onchange=()=>{
-        if(key===libraryKey())PreviewFolders.discovery(key,discover.checked);
-    };
-    const selected=await readSelection();
-    if(generation!==previewGeneration || selected.length!==1 || key!==libraryKey() || PreviewFolders.isPreview(selected[0]))return;
-    const {id,name}=selected[0],paths=PreviewFolders.files(key,id);
-    const cfg=PreviewFolders.read(paths.config,null);
-    let pending=null,undoPlan=null;
-    const undo=el("preview-undo"),open=el("preview-open");
-    const check=()=>{
-        if(key!==libraryKey())throw Error(t("linked.wrongLibrary"));
-        if(generation!==previewGeneration)throw Error(t("auto.changed"));
-    };
-    const currentFolder=async()=>{
-        const active=await readSelection();
-        check();
-        if(active.length!==1 || active[0].id!==id)throw Error(t("auto.changed"));
-    };
-    const reset=()=>{
-        pending=undoPlan=null;
-        button.textContent=t("auto.organize");
-        undo.textContent=t("auto.undo");
-        undo.hidden=!PreviewFolders.lastBatch(key,id);
-    };
-    function disable(value) {
-        open.disabled=undo.disabled=toggle.disabled=button.disabled=value;
-    }
-    options.hidden=false;
-    disable(false);
-    open.hidden=true;
-    el("preview-label").textContent=t("auto.preview",{name});
-    toggle.checked=!!cfg?.enabled;
-    note.textContent=t("auto.previewHint");
-    reset();
-    const getChild=()=>PreviewFolders.folder(id,PreviewFolders.read(paths.state,{})?.child);
-    open.onclick=async()=>{
-        try {
-            await currentFolder();
-            const child=await getChild();
-            if(!child)throw Error(t("auto.changed"));
-            check();
-            await eagle.folder.open(child);
-            receiverDialog.close();
-        } catch(e){note.textContent=e.message;}
-    };
-    undo.onclick=async()=>{
-        disable(true);
-        try {
-            await currentFolder();
-            const batch=PreviewFolders.lastBatch(key,id);
-            if(!batch)throw Error(t("auto.changed"));
-            if(undoPlan!==batch.signature) {
-                reset();undoPlan=batch.signature;
-                note.textContent=t("auto.undoReview",{n:batch.rows.length,name});
-                undo.textContent=t("auto.undoConfirm");
-                return;
-            }
-            note.textContent=t("auto.undoing");
-            const grid=EagleGrid.refresh(check,()=>false,{pluginPath});
-            const result=await PreviewFolders.undo(key,id,undoPlan,check,grid);
-            note.textContent=t("auto.undone",result);
-            reset();
-        } catch(e){reset();note.textContent=e.message;}
-        finally {disable(false);}
-    };
-    async function configure(organize) {
-        disable(true);
-        try {
-            undoPlan=null;undo.textContent=t("auto.undo");
-            await currentFolder();
-            if(!autoCovers.enabled() && (organize || toggle.checked))throw Error(t("auto.off"));
-            const rows=await eagle.item.get({folders:[id]});
-            await currentFolder();
-            const next=PreviewFolders.configuration(key,id,rows,organize);
-            if(organize) {
-                const n=Object.keys(next.existing).length;
-                const signature=JSON.stringify(Object.entries(next.existing).sort());
-                if(!n || pending!==signature) {
-                    pending=signature;
-                    note.textContent=t("auto.review",{n,name});
-                    button.textContent=t(n?"auto.confirm":"auto.organize");
-                    return;
-                }
-            }
-            next.enabled=organize || toggle.checked;
-            PreviewFolders.write(paths.config,next);
-            pending=null;
-            button.textContent=t("auto.organize");
-            note.textContent=t(next.enabled?"auto.watching":"auto.stopped",{name});
-        } catch(e){note.textContent=e.message;}
-        finally {
-            disable(false);
-            toggle.checked=!!PreviewFolders.read(paths.config,null)?.enabled;
-        }
-    }
-    toggle.onchange=()=>{pending=null;button.textContent=t("auto.organize");void configure(false);};
-    button.onclick=()=>configure(true);
-    try {
-        const child=await getChild();
-        if(generation===previewGeneration && key===libraryKey() && child)open.hidden=false;
-    } catch {if(generation===previewGeneration)note.textContent=t("auto.invalidPreview");}
-}
 async function openSettings() {
     if (installing || trial) return;
     el("sbs-engine").value=localStorage.getItem("surfaceBridge.engine") || "";
-    void previewSettings().catch(e=>console.warn(e.message));
+    if(typeof PreviewSettings!=="undefined")
+        void PreviewSettings.bind({el,t,libraryKey,autoCovers,pluginPath,readSelection,receiverDialog})
+            .catch(e=>{el("auto-status").textContent=e.message;});
     void showEngine();
     el("view-first").checked=localStorage.getItem("surfaceBridge.viewFirst")==="true";
     el("repeat-mode").value = localStorage.getItem(repeatPreference) || "auto";

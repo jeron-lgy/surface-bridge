@@ -28,8 +28,9 @@ def validate(plugin):
                 "receivers.js", "sender.js", "grid.js", "windows/GridSelection.cs", "packages/EagleOctane.pyp", package}
     expected.update({"locale.js", "resources.js", "picker.js"})
     expected.update({"material-plan.js", "material-editor.js", "material-viewer.js", "sbsar.js","integration-tools.js",
-                     "studio-models.js", "studio-covers.js", "cover-history.js", "auto-covers.js", "preview-folders.js", "vendor/drape.bin",
+                     "studio-models.js", "studio-covers.js", "cover-history.js", "cover-store.js", "cover-matcher.js", "cover-undo.js", "auto-covers.js", "preview-folders.js", "preview-scheduler.js", "preview-settings.js", "maintenance.js", "vendor/drape.bin",
                      "vendor/three.js", "vendor/three-LICENSE.txt", "vendor/7zr.exe"})
+    expected.update({"engine-installer.js", "eagle-selection.js", "cover-panel.js", "material-controls.js"})
     require((plugin/"vendor/drape.bin").stat().st_size == 73*73*6, "Invalid cloth mesh")
     require(manifest["main"].get("serviceMode") is True, "Automatic Eagle covers require serviceMode")
     require(hashlib.sha256((plugin / "vendor/7zr.exe").read_bytes()).hexdigest() ==

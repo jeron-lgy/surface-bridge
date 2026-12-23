@@ -123,6 +123,15 @@
       <label><input type="checkbox" id="auto-covers" checked><span data-i18n="auto.enabled"></span></label>
       <small id="auto-status" role="status"></small>
       <label><input type="checkbox" id="preview-discover" checked><span data-i18n="auto.discover"></span></label>
+      <label><input type="checkbox" id="preview-refresh" checked><span data-i18n="auto.refreshGrid"></span></label>
+      <details id="cache-panel">
+        <summary data-i18n="auto.maintenance"></summary>
+        <small id="cache-summary" role="status"></small>
+        <button type="button" id="cache-clean" data-i18n="auto.clean"></button>
+        <button type="button" id="covers-retry" data-i18n="auto.retry"></button>
+        <small data-i18n="auto.log"></small>
+        <pre id="cache-log"></pre>
+      </details>
       <div id="preview-options" hidden>
         <label><input type="checkbox" id="preview-enabled"><span id="preview-label"></span></label>
         <small id="preview-note" role="status"></small>
@@ -171,7 +180,9 @@
   </footer>
 </dialog>
 <script src="locale.js"></script><script src="matching.js"></script><script src="sender.js"></script><script src="grid.js"></script><script src="receivers.js"></script><script src="resources.js"></script><script src="picker.js"></script>
-<script src="material-plan.js"></script><script src="integration-tools.js"></script><script src="sbsar.js"></script><script src="studio-models.js"></script><script src="material-viewer.js"></script>
-<script src="cover-history.js"></script><script src="studio-covers.js"></script><script src="material-editor.js"></script>
-<script src="preview-folders.js"></script><script src="auto-covers.js"></script><script src="plugin.js"></script>
+<script src="material-plan.js"></script><script src="engine-installer.js"></script><script src="integration-tools.js"></script><script src="sbsar.js"></script><script src="studio-models.js"></script><script src="material-viewer.js"></script>
+<script src="cover-store.js"></script><script src="cover-matcher.js"></script><script src="cover-undo.js"></script>
+<script src="cover-history.js"></script><script src="studio-covers.js"></script><script src="cover-panel.js"></script><script src="material-controls.js"></script><script src="material-editor.js"></script>
+<script src="maintenance.js"></script><script src="preview-settings.js"></script>
+<script src="preview-scheduler.js"></script><script src="preview-folders.js"></script><script src="auto-covers.js"></script><script src="eagle-selection.js"></script><script src="plugin.js"></script>
 </body></html>

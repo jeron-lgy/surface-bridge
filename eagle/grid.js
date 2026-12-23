@@ -39,7 +39,7 @@ const EagleGrid = (() => {
 
     function parseView(stdout) {
         const [first,...rows]=stdout.trim().split(/\r?\n/);
-        const match=/^ready (\d+-\d+-\d+-\d+) (-?\d+) (\d+) (\d+)$/.exec(first);
+        const match=/^ready (\d+-\d+-\d+-\d+) (-?\d+) (\d+) (\d+)(?: (\d+))?$/.exec(first);
         // An unknown host layout, active filter or text search must never trigger open().
         if(!match || !Number(match[3]))return null;
         const cards=new Map();
@@ -48,7 +48,10 @@ const EagleGrid = (() => {
             if(!card || cards.has(card[1]))return null;
             cards.set(card[1],Number(card[2]));
         }
-        return {layout:match[1],top:Number(match[2]),height:Number(match[3]),count:Number(match[4]),cards};
+        const start=Number(match[5]||0);
+        if(start+cards.size>Number(match[4]))return null;
+        return {layout:match[1],top:Number(match[2]),height:Number(match[3]),count:Number(match[4]),cards,
+            ...(start?{start}:{})};
     }
     async function view(pluginPath) {
         const reader=await getReader(pluginPath);
@@ -57,8 +60,8 @@ const EagleGrid = (() => {
     }
     async function restore(pluginPath,position) {
         const reader=await getReader(pluginPath);
-        const {layout,top,id,y}=position;
-        const {stdout}=await run(reader,["--restore",layout,String(top),id,String(y)],
+        const {layout,top,id,y,start=0}=position;
+        const {stdout}=await run(reader,["--restore",layout,String(top),id,String(y),String(start)],
             {windowsHide:true,timeout:2500});
         return stdout.trim()==="restored";
     }
@@ -75,7 +78,14 @@ const EagleGrid = (() => {
         const selected=new Set(keep);
         const anchor=visible.find(([id])=>selected.has(id)) || visible[0];
         if(!anchor)return null;
-        return {position:{layout,top,id:anchor[0],y:anchor[1]}};
+        const position={layout,top,id:anchor[0],y:anchor[1]};
+        if(count>cards.size) {
+            // No safe anchor when a large batch may shift the row beyond our search range.
+            if(changes.size>120)return null;
+            const index=(snapshot.start||0)+[...cards.keys()].indexOf(position.id);
+            position.start=Math.max(0,index-128);
+        }
+        return {position};
     }
 
     // item.save() updates the sidebar but can leave old cards in the grid.
@@ -98,6 +108,8 @@ const EagleGrid = (() => {
         async function update(ticket) {
             const valid=()=>{check();return ticket===version && !paused();};
             if(!valid() || !eagle.folder?.getSelected || !eagle.folder?.open)return;
+            if(eagle.app?.version && !/^4(?:\.|$)/.test(String(eagle.app.version)))return;
+            if(typeof localStorage!=="undefined" && localStorage.getItem("surfaceBridge.gridRefresh")==="false")return;
             const id=await active(),changes=pending.get(id);
             if(!changes || !valid())return;
             const snapshot=await capture();

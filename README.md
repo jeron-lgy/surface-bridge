@@ -1,5 +1,7 @@
 # Surface Bridge
 
+**2.0 稳定性重构 Beta 1**　封面写入统一校验，增加迟到配图补齐、分类增量检查、失败任务重试和缓存管理。开发包版本号仍为 2.0.0。[模块说明、回退边界与实机验收清单](docs/releases/v2.0.0-stability.md)
+
 **SBSAR 封面与整理**　新分类的同名配图可自动移入直属 Preview。Eagle 封面面板支持选图、保存当前视角、锁定与恢复。选中分类后可在「设置与接收端」查看归档选项和撤销上批整理。详见[使用说明](docs/releases/v2.0.0-dev.md#分类内的-preview-子文件夹)。
 
 **2.0.0 开发版**　新增普通 PBR 与 SBSAR 共用的 3D 材质球、参数编辑和 PNG 导出。打开 SBSAR 时自动检查引擎，缺少时可一键安装 Adobe Integration Tools 3.1.0，无需安装 Designer。已装的 `sbsrender.exe` 仍可使用。详见[开发版使用说明与限制](docs/releases/v2.0.0-dev.md)。下方 1.5.2 说明仍供已发布版本用户参考。

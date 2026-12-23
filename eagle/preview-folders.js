@@ -2,79 +2,34 @@
 const PreviewFolders=(()=>{
     const fs=require("fs"),path=require("path"),crypto=require("crypto");
     const history=()=>typeof CoverHistory==="undefined"?require("./cover-history"):CoverHistory;
-    const hash=data=>crypto.createHash("sha256").update(data).digest("hex");
-    const image=i=>/^(png|jpe?g|webp)$/i.test(i.ext);
-    const archive=i=>/^sbsar$/i.test(i.ext);
-    const name=i=>i.name.replace(new RegExp("\\."+i.ext+"$","i"),"").toLowerCase();
-    const isPreview=f=>f.name.trim().toLowerCase()==="preview";
-    const direct=(i,id)=>!i.isDeleted && i.folders?.includes(id);
-    const single=(i,id)=>direct(i,id) && i.folders.length===1;
-    const clean=i=>!i.tags?.length && !i.comments?.length && !i.annotation && !i.star && !i.rating;
-    const valid=id=>typeof id==="string" && /^[a-z0-9_-]+$/i.test(id);
-    function root(key) {
-        if(!valid(key))throw Error("Invalid library");
-        return path.join(process.env.LOCALAPPDATA,"EagleMaterialBridgeV2","PreviewFolders",key);
-    }
-    function files(key,id) {
-        if(!valid(id))throw Error("Invalid folder");
-        const base=path.join(root(key),id);
-        return {config:base+".json",state:base+".state.json",undo:base+".undo.json"};
-    }
-    function read(file,fallback) {
-        try {return JSON.parse(fs.readFileSync(file,"utf8"));}
-        catch(e) {if(e.code==="ENOENT")return fallback;throw e;}
-    }
-    function write(file,data) {
-        fs.mkdirSync(path.dirname(file),{recursive:true});
-        const tmp=file+"."+crypto.randomUUID();
-        try {
-            fs.writeFileSync(tmp,JSON.stringify(data),{flag:"wx"});
-            fs.renameSync(tmp,file);
-        } finally {if(fs.existsSync(tmp))fs.unlinkSync(tmp);}
-    }
+    const {image,archive,name,isPreview,direct,single,clean,configuration,index}=
+        typeof CoverMatcher==="undefined"?require("./cover-matcher"):CoverMatcher;
+    const {hash,valid,root,files,read,write,current,equivalent}=
+        typeof CoverStore==="undefined"?require("./cover-store"):CoverStore;
+    const {lastBatch,undo}=typeof CoverUndo==="undefined"?require("./cover-undo"):CoverUndo;
     // Keep a per-library import boundary across restarts. Never adopt a folder by name.
     function discovery(key,enabled,since=Date.now()) {
         const file=path.join(root(key),"auto.settings.json");
         if(enabled===undefined) {
-            const saved=read(file,null);
-            if(saved)return saved;
+            const saved=read(file,undefined);
+            if(saved!==undefined) {
+                if(typeof saved?.enabled!=="boolean" || !Number.isFinite(saved.since))throw Error("Invalid discovery configuration");
+                return saved;
+            }
         }
         const next={enabled:enabled!==false,since};
         write(file,next);
         return next;
     }
-    function configuration(key,id,rows,organize) {
-        const local=rows.filter(i=>direct(i,id));
-        const cfg={id,enabled:true,action:crypto.randomUUID(),prior:local.filter(image).map(i=>i.id),existing:{}};
-        if(organize)for(const {item,pair} of index(local,id).values()) {
-            if(pair && single(pair,id) && clean(pair))cfg.existing[item.id]=pair.id;
-        }
+    function readConfig(key,id) {
+        const cfg=read(files(key,id).config,undefined);
+        if(cfg===undefined || cfg?.enabled===false)return;
+        if(cfg?.enabled!==true || cfg.id!==id || !valid(cfg.action) ||
+            !Array.isArray(cfg.prior) || !cfg.prior.every(valid) ||
+            !cfg.existing || typeof cfg.existing!=="object" || Array.isArray(cfg.existing) ||
+            Object.entries(cfg.existing).some(([a,p])=>!valid(a) || !valid(p)) ||
+            ("autoSince" in cfg && !Number.isFinite(cfg.autoSince)))throw Error("Invalid Preview configuration");
         return cfg;
-    }
-    function index(rows,id,child) {
-        const groups=new Map(),result=new Map();
-        for(const i of rows) {
-            if(!direct(i,id) && !(child && direct(i,child)))continue;
-            if(!image(i) && !archive(i))continue;
-            const key=name(i);
-            if(!key)continue;
-            if(!groups.has(key))groups.set(key,{materials:[],local:[],pics:[]});
-            const g=groups.get(key);
-            if(archive(i)) {if(direct(i,id))g.materials.push(i);}
-            else if(child && direct(i,child))g.pics.push(i);
-            else g.local.push(i);
-        }
-        for(const [key,g] of groups) {
-            if(g.materials.length!==1 || !single(g.materials[0],id))continue;
-            const manual=groups.get(key+"_cover"),item=g.materials[0];
-            if(manual?.pics.length && manual.materials.length)continue;
-            if(key.endsWith("_cover") && groups.get(key.slice(0,-6))?.materials.length)continue;
-            const pics=manual?.pics.length?manual.pics:g.pics;
-            if(pics.length>1 || (pics.length && !single(pics[0],child)))continue;
-            const pair=g.local.length===1 && !g.pics.length?g.local[0]:null;
-            result.set(item.id,{item,pair,pic:pics[0],manual:!!manual?.pics.length,original:g.pics[0]});
-        }
-        return result;
     }
     async function folder(id,bound) {
         const parent=await eagle.folder.getById(id);
@@ -88,16 +43,6 @@ const PreviewFolders=(()=>{
         const groups=await Promise.all([id,child].filter(Boolean).map(folder=>eagle.item.get({folders:[folder]})));
         return [...new Map(groups.flat().map(i=>[i.id,i])).values()];
     }
-    async function current(item) {
-        const file=await StudioCovers.thumbnail(item);
-        if(!file)return null;
-        const bytes=await fs.promises.readFile(file);
-        return {file,bytes,hash:hash(bytes)};
-    }
-    // Eagle and Chromium may encode the same pixels into different PNG streams.
-    async function equivalent(old,digest) {
-        return !!old && (old.hash===digest || hash(await StudioCovers.encodeFile(old.file))===digest);
-    }
     async function newEntry(item,since) {
         if(Number(item.importedAt)>=since)return true;
         // Some imports preserve dates from the source disk. Only accept a newly created
@@ -105,62 +50,6 @@ const PreviewFolders=(()=>{
         const dir=path.dirname(item.filePath);
         if(path.basename(dir)!==item.id+".info")return false;
         return (await fs.promises.stat(dir).catch(()=>null))?.birthtimeMs>=since;
-    }
-    // Undo has a separate journal so a settings window never overwrites the
-    // active watcher's in-memory move/cover records. Old receipts lack identity
-    // data and cannot safely be reversed.
-    function lastBatch(key,id) {
-        const paths=files(key,id),state=read(paths.state,{});
-        const list=Object.entries(state.moves || {}).filter(([,m])=>m.done && m.from===id && m.to===state.child);
-        const latest=list.sort((a,b)=>b[1].at-a[1].at)[0]?.[1];
-        if(!latest?.batch || !latest.token)return null;
-        const journal=read(paths.undo,{});
-        const rows=list.filter(([pid,m])=>m.batch===latest.batch && journal[pid]!==m.token);
-        if(!rows.length)return null;
-        return {child:state.child,rows,signature:hash(JSON.stringify(rows.map(([pid,m])=>[pid,m.token])))};
-    }
-    async function undo(key,id,signature,check,grid) {
-        return history().exclusive(key,"undo:"+id,async()=>{
-            const paths=files(key,id),batch=lastBatch(key,id),journal=read(paths.undo,{});
-            const stale=()=>Error(SurfaceLocale.t("auto.changed"));
-            if(!batch || batch.signature!==signature)throw stale();
-            const {child,rows}=batch;
-            let restored=0,skipped=0,failed=0;
-            try {
-                for(const [pid,m] of rows) {
-                    check();
-                    if(await folder(id,child)!==child)throw stale();
-                    try {
-                        const [p,a]=await Promise.all([pid,m.archive].map(i=>eagle.item.getById(i)));
-                        if(!p || !a || !single(p,child) || !single(a,id) || !image(p) || !archive(a) ||
-                            !clean(p) || p.name!==m.imageName || a.name!==m.archiveName || p.filePath!==m.file ||
-                            p.modifiedAt!==m.revision || history().read(key,a.id).locked ||
-                            (await current(a))?.hash!==m.hash) {skipped++;continue;}
-                        const stat=await fs.promises.stat(p.filePath);
-                        if(stat.size+"-"+stat.mtimeMs!==m.stamp ||
-                            hash(await fs.promises.readFile(p.filePath))!==m.sourceHash) {skipped++;continue;}
-                        const latest=read(paths.state,{}).moves?.[pid];
-                        if(latest?.token!==m.token || !latest.done) {skipped++;continue;}
-                        const fresh=await eagle.item.getById(pid);
-                        if(!fresh || !single(fresh,child) || !clean(fresh) || fresh.name!==m.imageName ||
-                            fresh.modifiedAt!==m.revision || fresh.filePath!==m.file || history().read(key,a.id).locked) {
-                            skipped++;continue;
-                        }
-                        check();
-                        fresh.folders=[id];
-                        await fresh.save();
-                        const updated=await eagle.item.getById(pid);
-                        if(!updated || !single(updated,id))throw stale();
-                        grid?.moved(id,pid,true);
-                        grid?.moved(child,pid);
-                        journal[pid]=m.token;
-                        write(paths.undo,journal);
-                        restored++;
-                    } catch(e){check();failed++;}
-                }
-            } finally {grid?.flush();}
-            return {restored,skipped,failed};
-        });
     }
     async function candidates(key,item,cache=new Map()) {
         const id=item.folders?.[0];
@@ -175,11 +64,31 @@ const PreviewFolders=(()=>{
             child && direct(i,child) && [base,base+"_cover"].includes(name(i))))
             .map(i=>({file:i.filePath,source:direct(i,id)?"paired":name(i)===base?"base":"variant",id:i.id}));
     }
-    function create(key,check,busy,paused,pluginPath) {
+    function create(key,check,busy,paused,pluginPath,now=Date.now) {
+        const scheduler=(typeof PreviewScheduler==="undefined"?require("./preview-scheduler"):PreviewScheduler).create(now);
         const sessions=new Map(),examined=new Set();
         const grid=(typeof EagleGrid!=="undefined"?EagleGrid:require("./grid")).refresh(check,paused,{pluginPath});
-        discovery(key);
-        let running=null,inventory="";
+        function optionsForLibrary() {
+            try {return discovery(key);}
+            catch(e){report("discovery",e);return {enabled:false};}
+        }
+        optionsForLibrary();
+        let running=null,inventory="",catalog,nextCatalog=0;
+        // Configuration files change much less often than the import queue.
+        // Invalidate on a settings save, with a periodic reload for missed events.
+        let configWatcher;
+        function invalidate(){nextCatalog=0;}
+        function observeConfig(signal) {
+            if(!signal || signal.aborted || configWatcher)return;
+            try {
+                configWatcher=fs.watch(root(key),{persistent:false},(_,file)=>{
+                    if(!file || /^[\w-]+\.json$/i.test(file))invalidate();
+                });
+                const close=()=>{configWatcher?.close();configWatcher=null;invalidate();};
+                configWatcher.on("error",close);
+                signal.addEventListener("abort",close,{once:true});
+            } catch {invalidate();}
+        }
         async function enroll(id,options) {
             if(!options.enabled || !valid(id) || examined.has(id) || !eagle.folder?.getById)return;
             const {config}=files(key,id);
@@ -191,20 +100,23 @@ const PreviewFolders=(()=>{
                 const latest=discovery(key);
                 if(!latest.enabled || latest.since!==options.since || fs.existsSync(config))return;
                 write(config,{...configuration(key,id,[],false),autoSince:latest.since});
+                invalidate();
             }
             examined.add(id);
         }
         function load(id) {
-            const paths=files(key,id),cfg=read(paths.config,null);
-            if(!cfg?.enabled || cfg.id!==id)return;
+            const paths=files(key,id),cfg=readConfig(key,id);
+            if(!cfg)return;
             if(!sessions.has(id)) {
                 const state=read(paths.state,{records:{},moves:{}});
+                if(!state?.records || !state.moves || [state.records,state.moves].some(v=>
+                    typeof v!=="object" || Array.isArray(v)))throw Error("Invalid Preview state");
                 sessions.set(id,{paths,state,seen:new Map(),save:()=>{check();write(paths.state,state);}});
             }
             return {...sessions.get(id),cfg};
         }
         async function prefer(plans,rows) {
-            const options=discovery(key);
+            const options=optionsForLibrary();
             const ids=new Set([...plans.values()].filter(p=>p.item.folders?.length===1).map(p=>p.item.folders[0]));
             for(const id of ids) {
                 try {
@@ -215,32 +127,39 @@ const PreviewFolders=(()=>{
                     if(!child)continue;
                     const pics=await eagle.item.get({folders:[child]});
                     check();
-                    for(const [aid,{pic}] of index([...new Map([...rows,...pics].map(i=>[i.id,i])).values()],id,child)) {
-                        if(pic && plans.has(aid))plans.get(aid).file=pic.filePath;
+                    const local=index([...new Map([...rows,...pics].map(i=>[i.id,i])).values()],id,child);
+                    for(const [aid,plan] of plans) {
+                        if(!single(plan.item,id))continue;
+                        const match=local.get(aid);
+                        const source=match?.pic || (match?.pair && single(match.pair,id)?match.pair:null);
+                        plan.source=source;
+                        plan.file=source?.filePath;
                     }
                 } catch(e) {check();console.warn("Preview lookup",e.message);}
             }
         }
-        async function written(item,file,bytes) {
+        async function written(item,file,bytes,result,kind=file?"paired":"generated") {
             const id=item.folders?.[0];
             if(!valid(id) || !single(item,id))return;
             check();
             const s=load(id);
             if(!s)return;
-            const old=await current(await eagle.item.getById(item.id));
+            scheduler.mark(id);
+            const old=result || await current(await eagle.item.getById(item.id));
             if(!await equivalent(old,hash(bytes)))return;
-            s.state.records[item.id]={hash:old.hash,file};
+            s.state.records[item.id]={hash:old.hash,file,kind};
             s.save();
         }
         async function scanOne(id,s) {
             const {cfg,state,paths,save,seen}=s;
             const guard=()=>{
                 check();
-                const latest=read(paths.config,null);
-                if(paused() || !latest?.enabled || latest.action!==cfg.action)throw Error("Preview paused");
+                const latest=readConfig(key,id);
+                if(paused() || latest?.action!==cfg.action)throw Error("Preview paused");
             };
             let child=await folder(id,state.child);
             if(child && !state.child){state.child=child;save();}
+            scheduler.bind(id,child);
             const rows=await entries(id,child);
             const prior=new Set(cfg.prior);
             const plans=index(rows,id,child);
@@ -268,14 +187,14 @@ const PreviewFolders=(()=>{
                 const [a,p]=await Promise.all([item,pic].map(i=>eagle.item.getById(i.id)));
                 guard();
                 if(!a || !p || !single(a,id) || !single(p,where) || busy(a.id) ||
-                    a.name!==item.name || p.name!==pic.name || p.filePath!==pic.filePath ||
+                    a.name!==item.name || p.name!==pic.name || p.filePath!==pic.filePath || p.modifiedAt!==pic.modifiedAt ||
                     a.filePath!==item.filePath || !archive(a) || !image(p))throw Error("Preview selection changed");
                 return {a,p};
             };
             for(const [aid,{item,pair,pic,manual,original}] of plans) {
                 check();
                 if(paused())break;
-                if(busy(aid))continue;
+                if(busy(aid)){scheduler.mark(id);continue;}
                 const record=state.records[aid];
                 const explicit=pair && cfg.existing?.[aid]===pair.id;
                 // An interrupted import may already have a thumbnail but no write receipt.
@@ -283,9 +202,11 @@ const PreviewFolders=(()=>{
                 const recent=pair && !record && cfg.autoSince>0 &&
                     await newEntry(item,cfg.autoSince) && await newEntry(pair,cfg.autoSince);
                 const moved=pair && state.moves[pair.id];
+                const late=pair && !prior.has(pair.id) && record?.file===null &&
+                    (!record.kind || record.kind==="generated") && !moved;
                 const move=pair && !pic && single(pair,id) && clean(pair) &&
                     (!moved?.done || (explicit && moved.action!==cfg.action)) &&
-                    (explicit || recent || (!prior.has(pair.id) && record?.file===pair.filePath));
+                    (explicit || recent || late || (!prior.has(pair.id) && record?.file===pair.filePath));
                 const source=pic || (move?pair:null);
                 if(!source) {seen.delete(aid);continue;}
                 // Removing a hand-made variant should not roll back to the untouched base image.
@@ -305,14 +226,26 @@ const PreviewFolders=(()=>{
                     }
                     const policy=history().read(key,aid);
                     if(policy.locked){seen.delete(aid);continue;}
-                    const old=await current(item);
+                    let old=await current(item);
                     const owned=old && old.hash===(policy.managed || record?.hash);
                     if(record && old && !owned){remember();continue;}
                     if(!old && move)continue;
                     const bytes=await StudioCovers.encodeFile(source.filePath);
                     const digest=hash(bytes);
                     const same=await equivalent(old,digest);
-                    if(old && !same && (!owned || move)){remember();continue;}
+                    if(old && !same && (!owned || (move && !late))){remember();continue;}
+                    if(late && move && !same) {
+                        if(!owned || policy.managed && policy.kind!=="generated"){remember();continue;}
+                        const validate=async()=>{
+                            const {p}=await verify(item,source,id);
+                            const stat=await fs.promises.stat(p.filePath);
+                            if(!clean(p) || stat.size+"-"+stat.mtimeMs!==stamp)throw Error("Source changed");
+                        };
+                        old=await history().commit({key,item,bytes,expected:old.hash,check:guard,validate,
+                            kind:"paired",sourceId:source.id});
+                        state.records[aid]={hash:old.hash,file:source.filePath,kind:"paired"};
+                        save();
+                    }
                     if(move) {
                         // Historical matches require explicit selection and identical normalized pixels.
                         if(!child) {
@@ -323,38 +256,40 @@ const PreviewFolders=(()=>{
                                 child=(await eagle.folder.createSubfolder(id,{name:"Preview"})).id;
                             }
                             if(!valid(child))throw Error("Missing Preview ID");
-                            state.child=child;save();
+                            state.child=child;scheduler.bind(id,child);save();
                         }
-                        const {a,p}=await verify(item,source,id);
-                        if(!clean(p) || (await current(a))?.hash!==old.hash)continue;
-                        const latest=await fs.promises.stat(p.filePath);
-                        if(latest.size+"-"+latest.mtimeMs!==stamp || history().read(key,aid).locked)continue;
-                        const sourceHash=hash(await fs.promises.readFile(p.filePath));
-                        const at=Date.now();
-                        if(!state.batch || state.batch.action!==cfg.action || at-state.batch.at>30000 ||
-                            !!explicit!==state.batch.explicit)
-                            state.batch={id:crypto.randomUUID(),action:cfg.action};
-                        state.batch.explicit=!!explicit;
-                        state.batch.at=at;
-                        const moveInfo={from:id,to:child,archive:aid,hash:old.hash,at,action:cfg.action,
-                            batch:state.batch.id,token:crypto.randomUUID(),imageName:p.name,archiveName:a.name,
-                            file:p.filePath,stamp,sourceHash};
-                        state.moves[p.id]=moveInfo;
-                        state.records[aid]={hash:old.hash,file:p.filePath,picture:p.id,stamp};
-                        save();
-                        // A single Eagle save replaces membership atomically; never delete an item.
-                        guard();
-                        p.folders=[child];
-                        await p.save();
-                        const moved=await eagle.item.getById(p.id);
-                        if(!moved || !single(moved,child))throw Error("Preview move not confirmed");
-                        moveInfo.revision=moved.modifiedAt;
-                        moveInfo.done=true;
-                        if(state.error?.aid===aid)delete state.error;
-                        grid.moved(id,p.id);
-                        grid.moved(child,p.id,true);
-                        state.records[aid].revision=moved.modifiedAt;
-                        save();
+                        await history().queued(key,aid,async()=>{
+                            const sourceHash=hash(await fs.promises.readFile(source.filePath));
+                            const {a,p}=await verify(item,source,id);
+                            if(!clean(p) || (await current(a))?.hash!==old.hash)return;
+                            const latest=await fs.promises.stat(p.filePath);
+                            if(latest.size+"-"+latest.mtimeMs!==stamp || history().read(key,aid).locked)return;
+                            const at=Date.now();
+                            if(!state.batch || state.batch.action!==cfg.action || at-state.batch.at>30000 ||
+                                !!explicit!==state.batch.explicit)
+                                state.batch={id:crypto.randomUUID(),action:cfg.action};
+                            state.batch.explicit=!!explicit;
+                            state.batch.at=at;
+                            const moveInfo={from:id,to:child,archive:aid,hash:old.hash,at,action:cfg.action,
+                                batch:state.batch.id,token:crypto.randomUUID(),imageName:p.name,archiveName:a.name,
+                                file:p.filePath,stamp,sourceHash};
+                            state.moves[p.id]=moveInfo;
+                            state.records[aid]={hash:old.hash,file:p.filePath,picture:p.id,stamp};
+                            save();
+                            // A single Eagle save replaces membership atomically; never delete an item.
+                            guard();
+                            p.folders=[child];
+                            await p.save();
+                            const moved=await eagle.item.getById(p.id);
+                            if(!moved || !single(moved,child))throw Error("Preview move not confirmed");
+                            moveInfo.revision=moved.modifiedAt;
+                            moveInfo.done=true;
+                            if(state.error?.aid===aid)delete state.error;
+                            grid.moved(id,p.id);
+                            grid.moved(child,p.id,true);
+                            state.records[aid].revision=moved.modifiedAt;
+                            save();
+                        });
                     } else {
                         let result=old;
                         if(!same) {
@@ -366,7 +301,7 @@ const PreviewFolders=(()=>{
                                 if(now.size+"-"+now.mtimeMs!==stamp)throw Error("Source changed");
                                 guard();
                             };
-                            result=await history().commit({key,item,bytes,expected:old?.hash,check:guard,validate});
+                            result=await history().commit({key,item,bytes,expected:old?.hash,check:guard,validate,kind:"preview",sourceId:source.id});
                         }
                         if(state.error?.aid===aid)delete state.error;
                         state.records[aid]={hash:result.hash,file:source.filePath,picture:source.id,stamp,revision:source.modifiedAt,
@@ -377,14 +312,15 @@ const PreviewFolders=(()=>{
                 } catch(e) {
                     check();
                     if(paused())break;
-                    console.warn("Preview",aid,e.message);
+                    report(aid,e);
                     state.error={aid,message:e.message};save();
                 }
             }
             for(const aid of seen.keys())if(!plans.has(aid))seen.delete(aid);
         }
-        async function run(items) {
-            const options=discovery(key);
+        async function run(items,incremental) {
+            scheduler.observe(items);
+            const options=optionsForLibrary();
             if(options.enabled && items.length) {
                 const ids=new Set(items.filter(i=>!i.isDeleted && i.folders?.length===1).map(i=>i.folders[0]));
                 const snapshot=items.map(i=>i.id).join(",");
@@ -399,25 +335,83 @@ const PreviewFolders=(()=>{
                 }
                 if(ids.size)inventory=snapshot;
             }
-            for(const file of fs.readdirSync(root(key))) {
-                if(!/^[a-z0-9_-]+\.json$/i.test(file))continue;
+            if(!incremental || !configWatcher || !catalog || now()>=nextCatalog) {
+                catalog=[];
+                for(const file of fs.readdirSync(root(key))) {
+                    if(!/^[a-z0-9_-]+\.json$/i.test(file))continue;
+                    const id=file.slice(0,-5);
+                    try {
+                        const cfg=readConfig(key,id);
+                        if(cfg)catalog.push({id,action:cfg.action});
+                        else sessions.delete(id);
+                    } catch(e){report(id,e);}
+                }
+                nextCatalog=now()+60000;
+            }
+            for(const id of scheduler.select(catalog,!incremental)) {
                 check();
-                const id=file.slice(0,-5);
-                const s=load(id);
-                if(!s)continue;
-                try {await scanOne(id,s);}
-                catch(e){check();if(!paused() && s.state.error?.message!==e.message){
-                    s.state.error={message:e.message};s.save();
-                }}
+                if(paused())break;
+                scheduler.begin(id);
+                try {
+                    const s=load(id);
+                    if(!s)continue;
+                    await scanOne(id,s);
+                    if(paused())scheduler.mark(id);
+                    scheduler.finish(id);
+                } catch(e) {
+                    check();
+                    if(paused()){scheduler.mark(id);break;}
+                    scheduler.finish(id,true);
+                    report(id,e);
+                    const s=sessions.get(id);
+                    if(s && s.state.error?.message!==e.message) {
+                        s.state.error={message:e.message};
+                        try {s.save();} catch(error){check();report(id,error);}
+                    }
+                }
             }
         }
-        function scan(items=[]) {
-            if(!running)running=run(items).catch(e=>{if(e.name!=="AbortError")console.warn("Preview",e.message);})
+        function report(id,error) {
+            if(typeof BridgeMaintenance!=="undefined")BridgeMaintenance.record(key,"folder",id,error);
+            else console.warn("Preview",id,error.message);
+        }
+        const arrivals=new Set();
+        function notify(id) {if(valid(id))arrivals.add(id);}
+        async function changes() {
+            if(!arrivals.size || !eagle.item?.get)return;
+            const ids=[...arrivals].slice(0,200);
+            for(const id of ids)arrivals.delete(id);
+            const changed=await eagle.item.get({ids,fields:["id","folders","ext","isDeleted"]});
+            check();
+            const touched=new Set(changed.filter(i=>!i.isDeleted).flatMap(i=>i.folders||[]));
+            for(const id of touched) {
+                scheduler.mark(id);
+                if(scheduler.known(id) || !eagle.folder?.getById)continue;
+                const candidate=await eagle.folder.getById(id);
+                check();
+                if(candidate && isPreview(candidate) && valid(candidate.parent))scheduler.mark(candidate.parent);
+            }
+        }
+        let requested;
+        function scan(items=[],incremental=false) {
+            requested={items,incremental:incremental && requested?.incremental!==false};
+            if(!running)running=(async()=>{
+                while(requested) {
+                    const next=requested;requested=null;
+                    try {await changes();}catch(e){check();report("events",e);}
+                    await run(next.items,next.incremental);
+                }
+            })().catch(e=>{if(e.name!=="AbortError")report("scan",e);})
                 .finally(()=>{running=null;grid.flush();});
             return running;
         }
-        return {scan,prefer,written,locked:id=>!!history().read(key,id).locked};
+        function retry() {
+            invalidate();
+            for(const cfg of catalog || [])scheduler.mark(cfg.id);
+            for(const [id,s] of sessions){s.seen.clear();scheduler.mark(id);}
+        }
+        return {scan,notify,retry,observeConfig,hasWork:()=>scheduler.hasWork() || !!arrivals.size,prefer,written,locked:id=>!!history().read(key,id).locked};
     }
-    return {create,configuration,discovery,files,read,write,index,isPreview,root,current,equivalent,folder,candidates,lastBatch,undo};
+    return {create,configuration,discovery,files,read,readConfig,write,index,isPreview,root,current,equivalent,folder,candidates,lastBatch,undo};
 })();
 if(typeof module!=="undefined")module.exports=PreviewFolders;

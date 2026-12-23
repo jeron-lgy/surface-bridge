@@ -41,7 +41,7 @@ function setup(){
 }
 async function main() {
     const {width,height}=require("../eagle/manifest.json").main;
-    const win=new BrowserWindow({show:!!(process.env.SB_COVERS || process.env.SB_TIMING || process.env.SB_LIBRARY),width,height,useContentSize:true,
+    const win=new BrowserWindow({show:!process.env.SB_HEADLESS && !!(process.env.SB_COVERS || process.env.SB_TIMING || process.env.SB_LIBRARY),width,height,useContentSize:true,
         webPreferences:{nodeIntegration:true,contextIsolation:false,sandbox:false,backgroundThrottling:false}});
     win.webContents.on("console-message",(_,level,message)=>{if(level>1)console.log(message.slice(0,500));});
     const js=code=>win.webContents.executeJavaScript(code);
@@ -55,6 +55,7 @@ async function main() {
         throw Error("Timed out: "+expr+" "+await js('byId("studio-status").textContent'));
     };
     const snap=async file=>{
+        if(process.env.SB_HEADLESS && !process.env.SB_SHOTS)return;
         await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
         if (process.env.SB_SHOTS) fs.writeFileSync(path.join(process.env.SB_SHOTS,file+".png"),(await win.webContents.capturePage()).toPNG());
     };

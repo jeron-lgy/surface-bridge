@@ -23,6 +23,7 @@ function panel(items, children = []) {
         document:{getElementById:id=>controls[id],createElement:element,body},
         window:{addEventListener(key,handler){this[key]=handler;}}, setTimeout, clearTimeout,
         SurfaceLocale:require("../eagle/locale"),TextureMaps:require("../eagle/matching"),
+        EagleSelection:require("../eagle/eagle-selection"),
         MaterialPlan:require("../eagle/material-plan"),
         BridgeResources:require("../eagle/resources"),
         createMaterialPicker(...args) {

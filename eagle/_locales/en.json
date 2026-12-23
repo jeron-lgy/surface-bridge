@@ -340,6 +340,19 @@
     "import": "Import material"
   },
   "auto": {
+    "invalidSettings": "Discovery settings are damaged. Enrollment paused. Existing categories are still monitored.",
+    "invalidFolder": "Invalid settings for {{name}}. This folder is paused. Its configuration has been preserved.",
+    "refreshGrid": "Refresh the grid after organizing and preserve position when possible (Eagle 4)",
+    "maintenance": "Cache and local diagnostics",
+    "cache": "Preview cache {{preview}} MB · Library history {{history}} MB",
+    "freed": "Freed {{mb}} MB",
+    "clean": "Clean older files",
+    "confirmClean": "Confirm cleanup",
+    "cleanHint": "Remove previews older than a day and unreferenced backups in this library older than 30 days. Retain restorable versions and project textures.",
+    "retry": "Retry failed jobs",
+    "retrying": "Queued {{n}} failed jobs and requested a folder review.",
+    "log": "Recent local events (time, stage, ID, error type)",
+    "noErrors": "No recorded errors",
     "standby": "Another window is handling automatic thumbnails for this library.",
     "enabled": "Automatically create Eagle thumbnails for imported SBSAR files",
     "discover": "Organize matching images in Preview for newly imported SBSAR folders",
@@ -366,6 +379,7 @@
     "failed": "Background cover error · {{message}}"
   },
   "covers": {
+    "suggestion": "Similar name · review",
     "pause": "Pause after current item",
     "resume": "Resume",
     "stop": "Cancel remaining tasks",

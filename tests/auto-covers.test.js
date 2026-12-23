@@ -79,6 +79,24 @@ test("500 mixed imports give images priority and resume the remaining queue afte
     assert.deepEqual(new Set(f.writes.slice(0,450)),f.matched);
     assert.deepEqual(f.writes.slice(450),ids.slice(0,50));
 });
+test("manual retry recovers exhausted jobs across restart without duplicating them",async t=>{
+    const f=fixture(t);
+    await f.step(0);
+    f.matched=new Set(["bad"]);
+    f.items.push({id:"bad"});
+    let attempts=0;
+    f.before=()=>{attempts++;throw new Error("busy");};
+    for(let i=0;i<6;i++)await f.step(100000);
+    assert.equal(attempts,4);
+    f.service.stop();f.open();
+    await f.step(100000);
+    f.before=null;
+    assert.equal(f.service.retry(),1);
+    assert.equal(f.service.retry(),0);
+    await f.step(100);
+    await f.step(100000);
+    assert.deepEqual(f.writes,["bad"]);
+});
 test("switching libraries cancels a pending commit and never writes to a new library",async t=>{
     const f=fixture(t);
     await f.step(0);

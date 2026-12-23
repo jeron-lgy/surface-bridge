@@ -64,13 +64,13 @@ internal static class GridSelection
         finally { Marshal.Release(instance); }
     }
 
-    private static IEnumerable<IAccessible> Children(IAccessible node, int limit = Int32.MaxValue)
+    private static IEnumerable<IAccessible> Children(IAccessible node, int limit = Int32.MaxValue, int offset = 0)
     {
-        int count = Math.Min(limit, node.accChildCount);
-        if (count == 0) return Enumerable.Empty<IAccessible>();
+        int count = Math.Min(limit, node.accChildCount - offset);
+        if (count <= 0) return Enumerable.Empty<IAccessible>();
         var children = new object[count];
         int fetched;
-        Marshal.ThrowExceptionForHR(AccessibleChildren(node, 0, count, children, out fetched));
+        Marshal.ThrowExceptionForHR(AccessibleChildren(node, offset, count, children, out fetched));
         return children.Take(fetched).OfType<IAccessible>();
     }
 
@@ -190,7 +190,26 @@ internal static class GridSelection
         var layout = String.Join("-", window.ToInt64(), viewport.W, viewport.H, dpi);
         var cards = new Dictionary<string, int>();
         var count = list.accChildCount;
-        foreach (var node in Children(list, 256))
+        // Read a bounded window near the viewport, not the first page of the library.
+        int start = 0;
+        if (count > 256 && args[0] == "--view" && top < 0)
+        {
+            int lo = 0, hi = count;
+            while (lo < hi)
+            {
+                int mid = lo + (hi - lo) / 2;
+                var probe = Children(list, 1, mid).FirstOrDefault();
+                if (probe == null) return ProtectedView();
+                if (new Bounds(probe).Y < viewport.Y) lo = mid + 1;
+                else hi = mid;
+            }
+            start = Math.Max(0, lo - 32);
+        }
+        if (args[0] == "--restore" && args.Length == 6)
+        {
+            if (!Int32.TryParse(args[5],out start) || start < 0 || start >= count) return ProtectedView();
+        }
+        foreach (var node in Children(list, 256, start))
         {
             var id = Field(Attributes(node), "id");
             if (!id.StartsWith("box-", StringComparison.Ordinal) || id.Length <= 4 ||
@@ -202,14 +221,15 @@ internal static class GridSelection
             return ProtectedView();
         if (args[0] == "--view")
         {
-            Console.WriteLine("ready {0} {1} {2} {3}", layout, top, viewport.H, count);
+            if (count > 256 && cards.Count != Math.Min(256,count-start)) return ProtectedView();
+            Console.WriteLine("ready {0} {1} {2} {3} {4}", layout, top, viewport.H, count, start);
             foreach (var card in cards) Console.WriteLine("{0} {1}", card.Key, card.Value);
             return 0;
         }
         // Only reposition the same layout, at its reset position, with the
         // same surviving item in it. Cancel if the user has already scrolled.
         int previous, wanted, current;
-        if (args.Length != 5 || args[1] != layout || top < 0 || !Int32.TryParse(args[2],out previous) ||
+        if (args.Length != 6 || args[1] != layout || top < 0 || !Int32.TryParse(args[2],out previous) ||
             !Int32.TryParse(args[4],out wanted) || !cards.TryGetValue(args[3],out current))
             return ProtectedView();
         int target = top + wanted - current;

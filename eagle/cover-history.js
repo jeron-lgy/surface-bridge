@@ -2,7 +2,7 @@
 const CoverHistory=(()=>{
     const path=require("path"),fs=require("fs"),crypto=require("crypto");
     const hash=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
-    const storage=()=>typeof PreviewFolders==="undefined"?require("./preview-folders"):PreviewFolders;
+    const storage=()=>typeof CoverStore==="undefined"?require("./cover-store"):CoverStore;
     const message=id=>typeof SurfaceLocale==="undefined"?id:SurfaceLocale.t(`covers.${id}`);
     function paths(key,id) {
         const dir=path.join(storage().root(key),"history");
@@ -12,19 +12,41 @@ const CoverHistory=(()=>{
             return path.join(dir,digest+".png");
         }};
     }
-    function read(key,id) {
-        return storage().read(paths(key,id).index,{});
+    function validate(row) {
+        if(!row || typeof row!=="object" || Array.isArray(row) ||
+            ("locked" in row && typeof row.locked!=="boolean") ||
+            ["managed","previous","original"].some(k=>k in row &&
+                (typeof row[k]!=="string" || !/^[a-f0-9]{64}$/.test(row[k]))))
+            throw Error(message("damaged"));
+        return row;
     }
-    async function exclusive(key,id,fn) {
+    function read(key,id) {
+        return validate(storage().read(paths(key,id).index,{}));
+    }
+    // Serialize requests from this renderer. OS leases additionally exclude
+    // other renderers, with a bounded wait for an interactive lock or edit.
+    const tails=new Map();
+    async function queued(key,id,fn) {
+        const token=key+":"+id;
+        const previous=tails.get(token) || Promise.resolve();
+        const task=previous.catch(()=>{}).then(()=>exclusive(key,id,fn,true));
+        tails.set(token,task);
+        try {return await task;}
+        finally {if(tails.get(token)===task)tails.delete(token);}
+    }
+    async function exclusive(key,id,fn,wait=false) {
         const controller=new AbortController();
         const service=typeof AutoCovers==="undefined"?require("./auto-covers"):AutoCovers;
         try {
-            if(!await service.claim(key+":"+id,controller.signal))throw Error(message("busy"));
+            for(let attempt=0;!await service.claim(key+":"+id,controller.signal);attempt++) {
+                if(!wait || attempt>=30)throw Error(message("busy"));
+                await new Promise(resolve=>require("timers").setTimeout(resolve,100));
+            }
             return await fn();
         } finally {controller.abort();}
     }
     async function lock(key,item,locked,check) {
-        return exclusive(key,item.id,async()=>{
+        return queued(key,item.id,async()=>{
             check();
             const fresh=await eagle.item.getById(item.id);
             if(!fresh || fresh.isDeleted || fresh.filePath!==item.filePath)throw Error(message("protected"));
@@ -40,8 +62,8 @@ const CoverHistory=(()=>{
     }
     // Persist the previous image before calling Eagle, even if the process exits
     // between the thumbnail write and confirmation. Never modify library files.
-    async function commit({key,item,bytes,expected,check,validate,manual=false}) {
-        return exclusive(key,item.id,async()=>{
+    async function commit({key,item,bytes,expected,check,validate,manual=false,kind='manual',sourceId}) {
+        return queued(key,item.id,async()=>{
             const {current,equivalent,write}=storage();
             check();
             const files=paths(key,item.id),history=read(key,item.id);
@@ -69,7 +91,11 @@ const CoverHistory=(()=>{
                     write(files.index,history);
                 }
             };
-            try {await StudioCovers.apply(item,null,check,bytes,guard);}
+            const writeCover=()=>StudioCovers.apply(item,null,check,bytes,guard);
+            try {
+                if(expected)await queued(key,"history:maintenance",writeCover);
+                else await writeCover();
+            }
             catch(e) {
                 check();
                 // A rejected write must not replace a working "previous" link.
@@ -80,10 +106,10 @@ const CoverHistory=(()=>{
             const result=await current(await eagle.item.getById(item.id));
             if(!await equivalent(result,digest))throw Error(message("failed"));
             check();
-            write(files.index,{...history,managed:result.hash,locked:manual});
+            write(files.index,{...history,managed:result.hash,locked:manual,kind,sourceId});
             return result;
         });
     }
-    return {read,lock,commit,backup,exclusive,paths,hash};
+    return {read,validate,lock,queued,commit,backup,exclusive,paths,hash};
 })();
 if(typeof module!=="undefined")module.exports=CoverHistory;
