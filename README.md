@@ -1,6 +1,6 @@
 # Surface Bridge
 
-**2.0 稳定性重构 Beta 1**　封面写入统一校验，增加迟到配图补齐、分类增量检查、失败任务重试和缓存管理。开发包版本号仍为 2.0.0。[模块说明、回退边界与实机验收清单](docs/releases/v2.0.0-stability.md)
+**[下载 2.0 Beta 1 预发布版](https://github.com/jeron-lgy/surface-bridge/releases/tag/v2.0.0-beta.1)**　封面写入统一校验，增加迟到配图补齐、分类增量检查、失败任务重试和缓存管理。插件内版本号为 2.0.0。[模块说明、回退边界与实机验收清单](docs/releases/v2.0.0-stability.md)
 
 **SBSAR 封面与整理**　新分类的同名配图可自动移入直属 Preview。Eagle 封面面板支持选图、保存当前视角、锁定与恢复。选中分类后可在「设置与接收端」查看归档选项和撤销上批整理。详见[使用说明](docs/releases/v2.0.0-dev.md#分类内的-preview-子文件夹)。
 
